@@ -4,11 +4,13 @@ FurinaOS is a fully localized, voice-activated AI assistant designed to run seam
 
 ## 🚀 Features
 
-* **Desktop Orb UI:** A beautiful, glowing, translucent desktop widget that pulses and changes color based on Furina's current state (Idle, Listening, Thinking, Speaking).
-* **Wake-Word Activation:** Passively listens for the wake-word ("hello") in the background without blocking execution, dynamically adjusting to ambient room noise using Voice Activity Detection (VAD).
-* **Offline Speech-To-Text:** Integrates with `faster-whisper` (base.en with int8 quantization) for blazing-fast transcription of commands entirely on your CPU.
-* **LLM Orchestration:** Powered by an intelligent orchestrator (`llm_engine.py` & `orchestrator.py`) utilizing local Ollama deployments to maintain full privacy and offline capabilities.
-* **High-Fidelity TTS:** Leverages the Kokoro ONNX engine to deliver incredibly fast, high-quality synthesized speech without relying on cloud APIs.
+* **Desktop Orb UI (`ui_desktop.py`):** A frameless, draggable, translucent desktop widget that pulses and changes color based on Furina's state (Idle, Listening, Thinking, Speaking), with a right-click context menu (*Ask Furina (Text)*, *Stop Speaking*, *Toggle Sleep / Wake*, *Exit*), single-click speech interruption ("barge-in"), and GUI confirmation dialogs.
+* **Wake-Word & Dynamic VAD STT (`stt_engine.py`):** Passively listens for configurable wake-words (`"hello"`, `"furina"`, `"jarvis"`) using a single `faster-whisper` (`base.en`, `int8`) model instance and dynamically stops recording when you finish speaking.
+* **Multi-Step ReAct Orchestrator (`orchestrator.py`):** Uses structured JSON tool calling (with XML fallback) in a multi-step ReAct loop (up to 5 steps) to chain actions like file I/O, web search, system metrics, clipboard read/write, browser URL opening, media control, and YouTube transcript summarization.
+* **Long-Term RAG & Persistent Memory (`memory_manager.py`):** Powered by ChromaDB (`memory_db/`), automatically retrieving relevant knowledge base notes and user preferences (`remember` / `recall`).
+* **Reminders & Proactive Daemon (`reminder_manager.py`):** JSON-backed timers and reminders (`memory_db/reminders.json`) plus a thread-safe background daemon for periodic weather and tech news briefings.
+* **High-Fidelity Streaming TTS (`tts_engine.py`):** Uses Kokoro ONNX (`af_bella`) for fast, offline, interruptible speech streaming.
+* **Centralized Configuration (`config.yaml`):** Easily customize models, wake-words, voice speed, proactive intervals, and default location without touching Python code.
 
 ## 📋 Prerequisites
 
@@ -74,6 +76,10 @@ FurinaOS comes in two flavors: a graphical Desktop Orb and a lightweight Termina
 This launches a native, frameless, draggable glowing orb on your desktop that visualizes her state.
 * **Via Script:** Run `python ui_desktop.py`
 * **Via Batch:** Double click `furinaos.bat`
+* **Controls:**
+  * **Right-click** the orb for *Ask Furina (Text)...*, *Stop Speaking*, *Toggle Sleep / Wake*, or *Exit*.
+  * **Double-click** the orb to open a text prompt.
+  * **Single-click** while she is speaking to interrupt playback immediately.
 * **On Startup (Invisible Console):** Place a shortcut to `invisible_launcher.vbs` in your Windows Startup folder to have her silently boot when you turn on your PC.
 
 ### 2. Terminal Mode
@@ -81,7 +87,7 @@ If you prefer to see the raw text outputs, logs, and STT transcripts:
 * **Via Script:** Run `python run_terminal.py`
 * **Via Batch:** Double click `furina_terminal.bat`
 
-Once the system initializes, the daemon will begin listening. Simply say **"hello"** followed by your command to interact with FurinaOS.
+Once the system initializes, the daemon will begin listening. Simply say **"hello"**, **"furina"**, or **"jarvis"** followed by your command to interact with FurinaOS. Configuration options (models, wake-words, location, voice speed) can be adjusted in `config.yaml`.
 
 ## 🐳 Docker Deployment (Terminal Mode)
 
@@ -99,6 +105,10 @@ You can run the Terminal Mode of FurinaOS in a Docker container using the includ
 
 **⚠️ Important Audio Warning for Windows/Mac Users:**
 By default, Docker maps the `/dev/snd` audio device, which only works out-of-the-box on **Native Linux**. If you are using Docker Desktop on Windows or Mac, the container cannot hear your microphone or play sound to your speakers without running a PulseAudio TCP server on your host machine and uncommenting the `PULSE_SERVER` lines in the `docker-compose.yml`.
+
+## 🗺️ Roadmap
+
+* **MCP (Model Context Protocol) Server Integration:** Refactor [`orchestrator.py`](orchestrator.py) into an MCP client so FurinaOS can connect to external community MCP servers (e.g., Playwright/Puppeteer for full browser automation, Google Calendar, Gmail, GitHub, and Notion) without hardcoding each tool locally.
 
 ## 🔒 Privacy & Security
 

@@ -17,3 +17,7 @@ OpenJarvis
 Pillow
 youtube-transcript-api
 send2trash
+PyYAML
+pyperclip
+chromadb
+ddgs

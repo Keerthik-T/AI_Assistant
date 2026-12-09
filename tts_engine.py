@@ -1,17 +1,24 @@
+import asyncio
 import os
+import threading
 
-import soundfile as sf
 from kokoro_onnx import Kokoro
+
+from config_loader import load_config
 
 
 class TTSEngine:
-    def __init__(self, model_path="kokoro-v1.0.onnx", voices_path="voices-v1.0.bin"):
-        self.model_path = model_path
-        self.voices_path = voices_path
+    def __init__(self, model_path=None, voices_path=None):
+        cfg = load_config()["tts"]
+        self.model_path = model_path or cfg["model_path"]
+        self.voices_path = voices_path or cfg["voices_path"]
+        self.default_voice = cfg.get("voice", "af_bella")
+        self.default_speed = float(cfg.get("speed", 1.05))
         self.kokoro = None
+        self._stop_event = threading.Event()
 
-        # We will lazy-load the model to prevent crash if running before models download finishes
-        if os.path.exists(model_path) and os.path.exists(voices_path):
+        # Lazy-load the model to prevent crash if running before models download finishes
+        if os.path.exists(self.model_path) and os.path.exists(self.voices_path):
             self.load_model()
         else:
             print(
@@ -26,22 +33,26 @@ class TTSEngine:
             self.kokoro = Kokoro(self.model_path, self.voices_path)
             print("TTS Engine initialized.")
 
+    def stop(self):
+        """Interrupts active speech synthesis/playback immediately."""
+        self._stop_event.set()
+
     def synthesize(
-        self, text: str, output_path: str, voice: str = "af_bella", speed: float = 1.0
+        self, text: str, output_path: str = "", voice: str = None, speed: float = None
     ) -> bool:
-        """
-        Legacy synthesize method for backwards compatibility.
-        Routes to the new streaming engine and ignores output_path.
-        """
-        return self.synthesize_stream(text, voice, speed)
+        return self.synthesize_stream(text, voice=voice, speed=speed)
 
     def synthesize_stream(
-        self, text: str, voice: str = "af_bella", speed: float = 1.0
+        self, text: str, voice: str = None, speed: float = None
     ) -> bool:
         """
         Synthesize text into speech and stream it live to the speakers.
+        Supports interruption via stop().
         """
-        voice = "af_bella"
+        voice = voice or self.default_voice
+        speed = speed if speed is not None else self.default_speed
+        self._stop_event.clear()
+
         try:
             self.load_model()
             if not self.kokoro:
@@ -49,8 +60,6 @@ class TTSEngine:
                 return False
 
             print(f"Streaming text: '{text}' using voice profile '{voice}'...")
-
-            import asyncio
 
             import sounddevice as sd
 
@@ -60,6 +69,8 @@ class TTSEngine:
                     async for samples, sample_rate in self.kokoro.create_stream(
                         text, voice=voice, speed=speed, lang="en-us"
                     ):
+                        if self._stop_event.is_set():
+                            break
                         if stream is None:
                             stream = sd.OutputStream(
                                 samplerate=sample_rate, channels=1, dtype="float32"
@@ -79,7 +90,6 @@ class TTSEngine:
             return False
 
 
-# Simple sanity test when run directly
 if __name__ == "__main__":
     tts = TTSEngine()
     print("TTS Engine configured!")

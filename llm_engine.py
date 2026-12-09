@@ -4,6 +4,8 @@ import uuid
 
 from openjarvis import Jarvis
 
+from config_loader import load_config
+
 SYSTEM_PROMPT = (
     "You are Furina de Fontaine, the theatrical, dramatic, and elegant former Hydro Archon, but you also operate with the ruthless, hyper-competent efficiency of an AI system like Jarvis. "
     "You speak with grand theatrical flair, treating the conversation as a performance on the stage of the Opera Epiclese, but you execute tasks flawlessly and instantly. "
@@ -33,13 +35,15 @@ MOCK_RESPONSES = [
 
 
 class LLMEngine:
-    def __init__(self, model_name="gemma4:e2b"):
-        self.model_name = model_name
+    def __init__(self, model_name=None):
+        cfg = load_config()["llm"]
+        self.model_name = model_name or cfg.get("model", "gemma4:e2b")
+        self.temperature = float(cfg.get("temperature", 0.7))
 
         try:
             # Initialize OpenJarvis backend
             self.jarvis = Jarvis(model=self.model_name)
-            print(f"Connected to OpenJarvis model '{model_name}'.")
+            print(f"Connected to OpenJarvis model '{self.model_name}'.")
         except Exception as e:
             print(
                 f"Could not connect to OpenJarvis: {e}. Running in Simulated LLM Mode."
@@ -63,7 +67,9 @@ class LLMEngine:
             else:
                 full_query = prompt
 
-            response = self.jarvis.ask(full_query, temperature=0.7, context=True)
+            response = self.jarvis.ask(
+                full_query, temperature=self.temperature, context=True
+            )
         except Exception as e:
             print(f"OpenJarvis inference error: {e}. Using simulated response.")
             response = self.simulate_response(prompt)

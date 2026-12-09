@@ -20,3 +20,7 @@ youtube-transcript-api
 send2trash
 faster-whisper
 PyQt5
+PyYAML
+pyperclip
+chromadb
+ddgs

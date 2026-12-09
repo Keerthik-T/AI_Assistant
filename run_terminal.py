@@ -1,19 +1,14 @@
-import os
-import re
 import sys
 import threading
 import time
 
 import numpy as np
 import sounddevice as sd
-import soundfile as sf
 import speech_recognition as sr
 
+from config_loader import load_config
 from orchestrator import FurinaOrchestrator
 from stt_engine import STTEngine
-
-# Global lock for audio playback to prevent overlapping speech
-audio_lock = threading.Lock()
 
 # Reconfigure stdout and stderr to use utf-8 to print emojis and unicode characters on Windows
 if hasattr(sys.stdout, "reconfigure"):
@@ -29,7 +24,6 @@ if sys.platform == "win32":
     kernel32.SetConsoleMode(kernel32.GetStdHandle(-11), 7)
 
 
-# ANSI Styling Classes
 class Colors:
     HEADER = "\033[95m"
     BLUE = "\033[94m"
@@ -45,23 +39,19 @@ class Colors:
 
 BANNER = f"""
 {Colors.CYAN}{Colors.BOLD}*******************************************************************************
-*             🎭  FurinaOS: Native Theatrical AI Agent Core v2.0  🎭           *
-*             Executing on Ryzen 5600G Local Audio & Subprocess Loop          *
+*             🎭  FurinaOS: Native Theatrical AI Agent Core v2.5  🎭           *
+*             Local Voice, RAG Memory, ReAct Tools & Proactive Daemon         *
 *******************************************************************************{Colors.ENDC}
 """
 
 
 def play_activation_sound():
-    """
-    Play a short, high-quality chime sound using sounddevice and numpy.
-    Uses a sine wave with a fade envelope to avoid clicks.
-    """
+    """Play a short chime sound using sounddevice and numpy."""
     try:
         sample_rate = 16000
         duration = 0.2
         frequency = 1000
         t = np.linspace(0, duration, int(sample_rate * duration), False)
-        # Apply sine envelope for fade-in/fade-out
         envelope = np.sin(np.linspace(0, np.pi, len(t)))
         wave = np.sin(frequency * t * 2 * np.pi) * 0.2 * envelope
         sd.play(wave, sample_rate)
@@ -70,79 +60,35 @@ def play_activation_sound():
         print(f"\n{Colors.WARNING}*Chime failed: {e}*{Colors.ENDC}\n")
 
 
-def play_audio_response(audio_path=None):
+def proactive_daemon_loop(orchestrator: FurinaOrchestrator, cfg: dict):
     """
-    Deprecated: Audio is now streamed directly during synthesis by tts_engine.py.
+    Background thread that wakes up periodically to check weather/news
+    and proactively announce updates (thread-safe via orchestrator.pipeline_lock).
     """
-    pass
-
-
-def proactive_daemon_loop(orchestrator):
-    """
-    A lightweight background thread that wakes up periodically (e.g., every 5 minutes)
-    to check the weather/news API and proactively speak.
-    """
+    interval = int(cfg["assistant"].get("proactive_interval_seconds", 300))
+    location = cfg["assistant"].get("location", "Salem, Tamil Nadu")
     check_weather = True
     while True:
-        # Sleep for 5 minutes
-        time.sleep(300)
+        time.sleep(interval)
         print(
             f"\n{Colors.PURPLE}[Daemon] Waking up to perform proactive checks...{Colors.ENDC}"
         )
         try:
             if check_weather:
-                prompt = "Proactively check the live weather for Salem, Tamil Nadu and announce it to me theatrically. Say 'Pardon the interruption, but I have a weather update!'"
+                prompt = (
+                    f"Proactively check the live weather for {location} and announce it to me "
+                    f"theatrically. Say 'Pardon the interruption, but I have a weather update!'"
+                )
             else:
-                prompt = "Proactively perform a web search for the latest breaking news in technology and announce it to me theatrically. Say 'Pardon the interruption, but I have a news update!'"
+                prompt = (
+                    "Proactively perform a web search for the latest breaking news in technology "
+                    "and announce it to me theatrically. Say 'Pardon the interruption, but I have a news update!'"
+                )
             check_weather = not check_weather
             result = orchestrator.route_and_execute(prompt)
             print_guardrail_logs(result.get("logs", []))
-            response_text = result.get("text", "")
-
-            with audio_lock:
-                pass
-                # TTS streams live, so no need to call play_audio_response
         except Exception as e:
             print(f"{Colors.FAIL}[Daemon] Error in background task: {e}{Colors.ENDC}")
-
-
-def listen_for_wake_word(recognizer, microphone):
-    """
-    Continuously listens for the wake-word "hello".
-    Returns True when a match is detected.
-    """
-    print(f"{Colors.BLUE}Listening for wake-word ('hello')...{Colors.ENDC}")
-    try:
-        with microphone as source:
-            # We set timeout so we don't block forever and can handle interrupts
-            audio = recognizer.listen(source, timeout=5.0, phrase_time_limit=4.0)
-            text = recognizer.recognize_faster_whisper(
-                audio,
-                model="base.en",
-                init_options={"device": "cpu", "compute_type": "int8"},
-                vad_filter=True,
-                beam_size=1,
-            ).lower()
-            print(f'{Colors.BLUE}[Speech Heard]: "{text}"{Colors.ENDC}')
-            # Use split or word boundaries to prevent matching substrings
-            words = text.split()
-            if "hello" in words:
-                return True
-    except sr.WaitTimeoutError:
-        pass
-    except sr.UnknownValueError:
-        pass
-    except sr.RequestError as e:
-        print(f"{Colors.WARNING}[SpeechRecognition Engine] API error: {e}{Colors.ENDC}")
-        import time
-
-        time.sleep(1)
-    except Exception as e:
-        print(f"{Colors.WARNING}[SpeechRecognition Engine] Error: {e}{Colors.ENDC}")
-        import time
-
-        time.sleep(1)
-    return False
 
 
 def print_guardrail_logs(logs):
@@ -155,7 +101,7 @@ def print_guardrail_logs(logs):
             status_str = f"{Colors.GREEN}PASS{Colors.ENDC}"
         elif status in ["BLOCKED", "HALTED"]:
             status_str = f"{Colors.FAIL}!!! {status} !!!{Colors.ENDC}"
-        elif status == "ALERT" or status == "SANITIZED":
+        elif status in ("ALERT", "SANITIZED"):
             status_str = f"{Colors.WARNING}{status}{Colors.ENDC}"
         else:
             status_str = f"{Colors.BLUE}{status}{Colors.ENDC}"
@@ -167,10 +113,10 @@ def print_guardrail_logs(logs):
 
 
 def main():
+    cfg = load_config()
     print(BANNER)
     print(f"{Colors.BLUE}Initializing FurinaOS Core Orchestrator...{Colors.ENDC}")
 
-    # Instantiate orchestrator
     try:
         orchestrator = FurinaOrchestrator()
         print(
@@ -180,9 +126,21 @@ def main():
         print(f"{Colors.FAIL}Failed to initialize orchestrator: {e}{Colors.ENDC}")
         sys.exit(1)
 
-    # Instantiate engines for Wake-Word and STT
+    # Start Reminder Scheduler
+    def on_reminder_due(msg: str):
+        print(f"\n{Colors.WARNING}[REMINDER DUE]: {msg}{Colors.ENDC}")
+        orchestrator.route_and_execute(
+            f"Announce this due reminder to the user theatrically: '{msg}'"
+        )
+
+    orchestrator.reminders.start_scheduler(on_reminder_due)
+
+    # Instantiate single STT Engine for both wake-word and command listening
     print(f"{Colors.BLUE}Initializing Wake-Word & STT Engines...{Colors.ENDC}")
     mic_available = False
+    r = None
+    mic = None
+    stt = None
     try:
         r = sr.Recognizer()
         mic = sr.Microphone()
@@ -198,7 +156,6 @@ def main():
         print(f"{Colors.GREEN}Falling back to Text-Only Mode.{Colors.ENDC}\n")
 
     if mic_available:
-        # Calibrate Microphone
         try:
             with mic as source:
                 print(
@@ -207,62 +164,60 @@ def main():
                 r.adjust_for_ambient_noise(source, duration=2)
                 r.energy_threshold = max(r.energy_threshold, 300)
                 print(
-                    f"{Colors.GREEN}[Audio Pipeline]: Calibration complete. Listening threshold locked at: {r.energy_threshold}{Colors.ENDC}\n"
+                    f"{Colors.GREEN}[Audio Pipeline]: Calibration complete. Threshold locked at: {r.energy_threshold}{Colors.ENDC}\n"
                 )
         except Exception as e:
             print(
                 f"{Colors.WARNING}Calibration failed: {e}. Using default settings.{Colors.ENDC}\n"
             )
 
-    # Proactive Morning Briefing
-    print(f"{Colors.CYAN}🎭 Lady Furina (Startup Morning Briefing):{Colors.ENDC}")
-    briefing_prompt = (
-        "Search the web for the latest cybersecurity and tech news for today. "
-        "Give me a theatrical 'Good Morning' greeting, tell me systems are online, "
-        "and suggest 3 new tech topics I should learn today based on the news."
-    )
-    try:
-        result = orchestrator.route_and_execute(briefing_prompt)
-        print_guardrail_logs(result.get("logs", []))
-        # TTS streams live, no need to play_audio_response
-    except Exception as e:
-        print(
-            f"{Colors.FAIL}Failed during startup morning briefing: {e}{Colors.ENDC}\n"
+    if cfg["assistant"].get("enable_morning_briefing", True):
+        print(f"{Colors.CYAN}🎭 Lady Furina (Startup Morning Briefing):{Colors.ENDC}")
+        briefing_prompt = (
+            "Search the web for the latest cybersecurity and tech news for today. "
+            "Give me a theatrical 'Good Morning' greeting, tell me systems are online, "
+            "and suggest 3 new tech topics I should learn today based on the news."
         )
+        try:
+            result = orchestrator.route_and_execute(briefing_prompt)
+            print_guardrail_logs(result.get("logs", []))
+        except Exception as e:
+            print(
+                f"{Colors.FAIL}Failed during startup morning briefing: {e}{Colors.ENDC}\n"
+            )
 
     if mic_available:
+        wake_list = ", ".join(f"'{w}'" for w in stt.wake_words)
         print(
-            f"{Colors.GREEN}FurinaOS Background Daemon is now active in VOICE mode. Speak 'hello' to interact.{Colors.ENDC}\n"
+            f"{Colors.GREEN}FurinaOS Daemon active in VOICE mode. Say {wake_list} to interact.{Colors.ENDC}\n"
         )
     else:
         print(
-            f"{Colors.GREEN}FurinaOS Background Daemon is now active in TEXT mode. Type your commands below.{Colors.ENDC}\n"
+            f"{Colors.GREEN}FurinaOS Daemon active in TEXT mode. Type your commands below.{Colors.ENDC}\n"
         )
 
-    # Start the proactive background thread
-    daemon_thread = threading.Thread(
-        target=proactive_daemon_loop, args=(orchestrator,), daemon=True
-    )
-    daemon_thread.start()
-    print(
-        f"{Colors.PURPLE}Proactive Background Thread started successfully. It will check APIs every 5 minutes.{Colors.ENDC}\n"
-    )
+    if cfg["assistant"].get("enable_proactive_daemon", True):
+        daemon_thread = threading.Thread(
+            target=proactive_daemon_loop, args=(orchestrator, cfg), daemon=True
+        )
+        daemon_thread.start()
+        print(
+            f"{Colors.PURPLE}Proactive Background Thread started successfully.{Colors.ENDC}\n"
+        )
 
     while True:
         try:
             if mic_available:
-                # Passive wake-word listening loop
-                if not listen_for_wake_word(r, mic):
+                print(f"{Colors.BLUE}Listening for wake-word...{Colors.ENDC}")
+                if not stt.listen_for_wake_word(r, mic):
                     continue
 
-                # Play activation chime
                 play_activation_sound()
                 print(
                     f"{Colors.GREEN}{Colors.BOLD}*Speak now! Lady Furina is listening...*{Colors.ENDC}"
                 )
 
-                # Actively record command
-                prompt = stt.record_and_transcribe(duration=5.0).strip()
+                prompt = stt.listen_and_transcribe(r, mic).strip()
                 if not prompt:
                     print(
                         f"{Colors.WARNING}No command detected or transcription was empty.{Colors.ENDC}\n"
@@ -285,15 +240,8 @@ def main():
                 )
                 break
 
-            # Execute pipeline
             result = orchestrator.route_and_execute(prompt)
-
-            # Output guardrail logs
             print_guardrail_logs(result.get("logs", []))
-
-            # Display response
-            # Play audio response
-            play_audio_response()
 
         except KeyboardInterrupt:
             print(
@@ -303,8 +251,6 @@ def main():
             print(
                 f"{Colors.FAIL}An error occurred during execution: {e}{Colors.ENDC}\n"
             )
-            import time
-
             time.sleep(1)
 
 

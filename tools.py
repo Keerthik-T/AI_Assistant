@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 import psutil
 import pyautogui
+import pyperclip
 import requests
 import send2trash
 from bs4 import BeautifulSoup
@@ -15,9 +16,27 @@ from youtube_transcript_api import YouTubeTranscriptApi
 
 
 class AgentTools:
-    def __init__(self):
+    def __init__(
+        self, confirm_callback=None, memory_manager=None, reminder_manager=None
+    ):
         # We lazily import guardrails to avoid circular imports if needed
         self.guardrails = None
+        self.confirm_callback = confirm_callback
+        self.memory_manager = memory_manager
+        self.reminder_manager = reminder_manager
+
+    def set_confirm_callback(self, callback):
+        self.confirm_callback = callback
+
+    def _ask_confirmation(self, title: str, prompt_msg: str) -> bool:
+        if self.confirm_callback is not None:
+            return bool(self.confirm_callback(title, prompt_msg))
+        print(f"\n[SECURITY ALERT] {prompt_msg}")
+        try:
+            response = input("Allow? [Y/N]: ").strip().lower()
+        except EOFError:
+            response = "n"
+        return response in ["y", "yes"]
 
     def _get_guardrails(self):
         if not self.guardrails:
@@ -91,17 +110,15 @@ class AgentTools:
 
     def write_file(self, filepath: str, content: str) -> str:
         """Writes content to a file."""
-        guard = self._get_guardrails()
-        print(f"\n[SECURITY ALERT] Furina wants to write to file: {filepath}")
-        try:
-            response = input("Allow file write? [Y/N]: ").strip().lower()
-        except EOFError:
-            response = "n"
-
-        if response not in ["y", "yes"]:
+        if not self._ask_confirmation(
+            "Confirm File Write", f"Furina wants to write to file:\n{filepath}"
+        ):
             return f"File write blocked by user for {filepath}."
 
         try:
+            parent = os.path.dirname(os.path.abspath(filepath))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             with open(filepath, "w", encoding="utf-8") as f:
                 f.write(content)
             return f"Successfully wrote to {filepath}"
@@ -110,16 +127,10 @@ class AgentTools:
 
     def execute_arbitrary_command(self, cmd_string: str) -> str:
         """Executes an arbitrary terminal command with user permission."""
-        guard = self._get_guardrails()
-
-        print(f"\n[SECURITY ALERT] Furina wants to execute an arbitrary command:")
-        print(f"Command: {cmd_string}")
-        try:
-            response = input("Allow command execution? [Y/N]: ").strip().lower()
-        except EOFError:
-            response = "n"
-
-        if response not in ["y", "yes"]:
+        if not self._ask_confirmation(
+            "Confirm Command Execution",
+            f"Furina wants to execute command:\n{cmd_string}",
+        ):
             return f"Command execution blocked by user: {cmd_string}"
 
         try:
@@ -412,3 +423,57 @@ class AgentTools:
             return f"YouTube Transcript: {text}"
         except Exception as e:
             return f"Failed to extract YouTube transcript: {e}"
+
+    def clipboard_read(self) -> str:
+        try:
+            content = pyperclip.paste()
+            if not content:
+                return "Clipboard is currently empty."
+            return f"Clipboard content:\n{content[:3000]}"
+        except Exception as e:
+            return f"Failed to read clipboard: {e}"
+
+    def clipboard_write(self, text: str) -> str:
+        try:
+            pyperclip.copy(text)
+            return "Copied text to clipboard."
+        except Exception as e:
+            return f"Failed to write to clipboard: {e}"
+
+    def open_url(self, url: str = "https://www.google.com") -> str:
+        try:
+            url = (url or "https://www.google.com").strip()
+            if not url.startswith(("http://", "https://")):
+                url = "https://" + url
+            webbrowser.open(url, new=2)
+            return f"Opened URL in browser: {url}"
+        except Exception as e:
+            return f"Failed to open URL: {e}"
+
+    def remember(self, fact: str, category: str = "general") -> str:
+        if not self.memory_manager:
+            return "Memory manager is not initialized."
+        return self.memory_manager.remember(fact, category=category)
+
+    def recall(self, query: str) -> str:
+        if not self.memory_manager:
+            return "Memory manager is not initialized."
+        docs = self.memory_manager.recall(query)
+        if not docs:
+            return "No matching memories found."
+        return "Recalled memories:\n" + "\n".join(f"- {d}" for d in docs)
+
+    def set_reminder(self, message: str, delay_minutes: float = 5.0) -> str:
+        if not self.reminder_manager:
+            return "Reminder manager is not initialized."
+        return self.reminder_manager.set_reminder(message, delay_minutes)
+
+    def list_reminders(self) -> str:
+        if not self.reminder_manager:
+            return "Reminder manager is not initialized."
+        return self.reminder_manager.list_reminders()
+
+    def cancel_reminder(self, reminder_id: str) -> str:
+        if not self.reminder_manager:
+            return "Reminder manager is not initialized."
+        return self.reminder_manager.cancel_reminder(reminder_id)

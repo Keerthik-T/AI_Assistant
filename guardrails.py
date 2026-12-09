@@ -106,8 +106,27 @@ class PIIRedactor:
 
 
 class CommandGuard:
-    def __init__(self):
+    def __init__(self, confirm_callback=None):
         self.whitelist = APP_WHITELIST
+        self.confirm_callback = confirm_callback
+
+    def _ask_confirmation(self, cmd_display: str) -> bool:
+        if self.confirm_callback is not None:
+            return bool(
+                self.confirm_callback(
+                    "Security Confirmation",
+                    f"Furina is requesting to run an unverified command:\n\n{cmd_display}\n\nAllow execution?",
+                )
+            )
+        print(
+            "\n[SECURITY ALERT] Furina is requesting to run an unverified or potentially dangerous command:"
+        )
+        print(f"Command: {cmd_display}")
+        try:
+            response = input("Allow this command to run? [Y/N]: ").strip().lower()
+        except EOFError:
+            response = "n"
+        return response in ["y", "yes"]
 
     def validate(self, cmd_name: str, args: list = None) -> dict:
         """
@@ -141,17 +160,9 @@ class CommandGuard:
                 sanitized_args.append(str(arg))
 
         if not is_whitelisted:
-            print(
-                f"\n[SECURITY ALERT] Furina is requesting to run an unverified or potentially dangerous command:"
-            )
             args_str = " ".join(sanitized_args) if sanitized_args else ""
-            print(f"Command: {executable} {args_str}")
-            try:
-                response = input("Allow this command to run? [Y/N]: ").strip().lower()
-            except EOFError:
-                response = "n"
-
-            if response in ["y", "yes"]:
+            cmd_display = f"{executable} {args_str}".strip()
+            if self._ask_confirmation(cmd_display):
                 return {
                     "is_allowed": True,
                     "executable": executable,
@@ -215,10 +226,10 @@ class OutputIntegrityGuard:
 
 
 class SecurityGuardrails:
-    def __init__(self):
+    def __init__(self, confirm_callback=None):
         self.prompt_guard = PromptInjectionGuard()
         self.pii_redactor = PIIRedactor()
-        self.command_guard = CommandGuard()
+        self.command_guard = CommandGuard(confirm_callback=confirm_callback)
         self.topic_filter = TopicFilter()
         self.output_guard = OutputIntegrityGuard()
 
@@ -232,6 +243,9 @@ class SecurityGuardrails:
         }
 
         self.security_logs = []
+
+    def set_confirm_callback(self, callback):
+        self.command_guard.confirm_callback = callback
 
     def log_event(self, event_type: str, status: str, details: str):
         log_entry = {"event_type": event_type, "status": status, "details": details}

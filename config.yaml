@@ -1,0 +1,35 @@
+# FurinaOS Centralized Configuration
+
+llm:
+  model: "gemma4:e2b"
+  temperature: 0.7
+  max_agent_steps: 5
+
+stt:
+  model: "base.en"
+  device: "cpu"
+  compute_type: "int8"
+  wake_words:
+    - "hello"
+    - "furina"
+    - "jarvis"
+  pause_threshold: 0.8
+  phrase_time_limit: 15.0
+  wake_word_timeout: 5.0
+
+tts:
+  model_path: "kokoro-v1.0.onnx"
+  voices_path: "voices-v1.0.bin"
+  voice: "af_bella"
+  speed: 1.05
+
+assistant:
+  location: "Salem, Tamil Nadu"
+  proactive_interval_seconds: 300
+  enable_morning_briefing: true
+  enable_proactive_daemon: true
+
+paths:
+  memory_db: "memory_db"
+  knowledge_dir: "knowledge"
+  reminders_file: "memory_db/reminders.json"
