@@ -20,8 +20,9 @@ stt:
 tts:
   model_path: "kokoro-v1.0.onnx"
   voices_path: "voices-v1.0.bin"
-  voice: "af_bella"
-  speed: 1.05
+  # Single voice (e.g. "af_heart", "bf_emma") or weighted blend for lively theatrical tone
+  voice: "af_heart:0.65,bf_emma:0.35"
+  speed: 1.08
 
 assistant:
   location: "Salem, Tamil Nadu"

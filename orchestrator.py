@@ -68,18 +68,18 @@ class FurinaOrchestrator:
 
         clean_text = re.sub(r"['\"`]+", "", clean_text)
         clean_text = re.sub(r"\s*/+\s*", " ", clean_text)
-        clean_text = re.sub(r"\s*;\s*", " ", clean_text)
-        clean_text = re.sub(r"\s*:\s*", " ", clean_text)
+        clean_text = re.sub(r"\s*;\s*", ", ", clean_text)
+        clean_text = re.sub(r"\s*:\s*", ", ", clean_text)
         clean_text = re.sub(r"\s+", " ", clean_text).strip()
         clean_text = re.sub(r"\s*([.,?!])", r"\1", clean_text)
         clean_text = re.sub(r"([.,?!])\1+", r"\1", clean_text)
 
-        clean_text = clean_text.strip().strip(",.?! ")
-        clean_text = (
-            f"{clean_text}."
-            if clean_text
-            else "I have fetched the information for you."
-        )
+        # Preserve expressive ! and ? endings for lively TTS prosody
+        clean_text = clean_text.strip().strip(", ")
+        if not clean_text:
+            clean_text = "I have fetched the information for you!"
+        elif clean_text[-1] not in ".!?":
+            clean_text += "."
 
         self.guardrails.log_event(
             "TTS_ENGINE",
@@ -293,7 +293,7 @@ Respond ONLY with valid JSON in one of these two formats:
 1) To call a tool:
 {{"tool": "tool_name", "args": {{"param": "value"}}}}
 2) When you have enough information to answer:
-{{"answer": "Your concise, theatrical 2-4 sentence response"}}
+{{"answer": "Your concise, lively, theatrical 2-4 sentence response (use ! and ? naturally for expressive speech)"}}
 
 Previous steps in this turn:
 {history_block}
