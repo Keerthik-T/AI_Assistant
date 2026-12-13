@@ -2,9 +2,48 @@ import os
 import random
 import uuid
 
-from openjarvis import Jarvis
+try:
+    from openjarvis import Jarvis
+except Exception as e:
+    Jarvis = None
+    _OPENJARVIS_IMPORT_ERROR = e
+else:
+    _OPENJARVIS_IMPORT_ERROR = None
 
 from config_loader import load_config
+
+
+class _OllamaDirectAdapter:
+    """Lightweight fallback adapter using the official ollama client (no torch dependency)."""
+
+    def __init__(self, model: str):
+        import ollama
+
+        host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+        self.client = ollama.Client(host=host)
+        self.model = model
+        self.history = []
+        # Verify server & model are reachable
+        self.client.list()
+
+    def ask(self, prompt: str, temperature: float = 0.7, context: bool = True) -> str:
+        messages = (
+            list(self.history) + [{"role": "user", "content": prompt}]
+            if context
+            else [{"role": "user", "content": prompt}]
+        )
+        res = self.client.chat(
+            model=self.model,
+            messages=messages,
+            options={"temperature": temperature},
+        )
+        reply = res["message"]["content"]
+        if context:
+            self.history.append({"role": "user", "content": prompt})
+            self.history.append({"role": "assistant", "content": reply})
+            if len(self.history) > 12:
+                self.history = self.history[-12:]
+        return reply
 
 SYSTEM_PROMPT = (
     "You are Furina de Fontaine, the theatrical, dramatic, and elegant former Hydro Archon, but you also operate with the ruthless, hyper-competent efficiency of an AI system like Jarvis. "
@@ -40,15 +79,27 @@ class LLMEngine:
         self.model_name = model_name or cfg.get("model", "gemma4:e2b")
         self.temperature = float(cfg.get("temperature", 0.7))
 
-        try:
-            # Initialize OpenJarvis backend
-            self.jarvis = Jarvis(model=self.model_name)
-            print(f"Connected to OpenJarvis model '{self.model_name}'.")
-        except Exception as e:
+        self.jarvis = None
+        if Jarvis is not None:
+            try:
+                self.jarvis = Jarvis(model=self.model_name)
+                print(f"Connected to OpenJarvis model '{self.model_name}'.")
+            except Exception as e:
+                print(f"OpenJarvis unavailable ({e}); trying direct Ollama client...")
+        else:
             print(
-                f"Could not connect to OpenJarvis: {e}. Running in Simulated LLM Mode."
+                f"OpenJarvis import failed ({_OPENJARVIS_IMPORT_ERROR}); trying direct Ollama client..."
             )
-            self.jarvis = None
+
+        if self.jarvis is None:
+            try:
+                self.jarvis = _OllamaDirectAdapter(model=self.model_name)
+                print(f"Connected directly to Ollama model '{self.model_name}'.")
+            except Exception as e:
+                print(
+                    f"Could not connect to Ollama: {e}. Running in Simulated LLM Mode."
+                )
+                self.jarvis = None
 
         self.has_sent_system_prompt = False
 

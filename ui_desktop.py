@@ -3,10 +3,16 @@ import sys
 import threading
 import time
 
-import speech_recognition as sr
-from PyQt5.QtCore import QPoint, QRectF, Qt, QThread, QTimer, pyqtSignal
-from PyQt5.QtGui import QBrush, QColor, QPainter, QPen, QRadialGradient
-from PyQt5.QtWidgets import (
+# Import ML/Torch modules FIRST to avoid Windows DLL load order conflicts with PyQt5
+from config_loader import load_config  # isort: skip
+from orchestrator import FurinaOrchestrator  # isort: skip
+from run_terminal import play_activation_sound, proactive_daemon_loop  # isort: skip
+from stt_engine import STTEngine  # isort: skip
+
+import speech_recognition as sr  # isort: skip
+from PyQt5.QtCore import QPoint, QRectF, Qt, QThread, QTimer, pyqtSignal  # isort: skip
+from PyQt5.QtGui import QBrush, QColor, QPainter, QPen, QRadialGradient  # isort: skip
+from PyQt5.QtWidgets import (  # isort: skip
     QApplication,
     QInputDialog,
     QMainWindow,
@@ -14,12 +20,6 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QWidget,
 )
-
-# Import ML/Torch modules FIRST to avoid DLL load order conflicts with PyQt5 on Windows
-from config_loader import load_config
-from orchestrator import FurinaOrchestrator
-from run_terminal import play_activation_sound, proactive_daemon_loop
-from stt_engine import STTEngine
 
 
 class FurinaWorker(QThread):
