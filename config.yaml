@@ -1,38 +1,44 @@
-# FurinaOS Centralized Configuration
+# FurinaOS Configuration — PC Low-RAM Profile (Ryzen 5 5600G, 8 GB DDR4)
 
 llm:
   model: "gemma4:e2b"
   temperature: 0.7
-  max_agent_steps: 5
+  max_agent_steps: 3
 
 stt:
-  model: "base.en"
+  model: "tiny.en"
   device: "cpu"
   compute_type: "int8"
+  cpu_threads: 4
   wake_words:
     - "hello"
     - "furina"
     - "jarvis"
   pause_threshold: 0.8
-  phrase_time_limit: 15.0
-  wake_word_timeout: 5.0
+  phrase_time_limit: 12.0
+  wake_word_timeout: 4.0
 
 tts:
   model_path: "kokoro-v1.0.onnx"
   voices_path: "voices-v1.0.bin"
-  # Single voice (e.g. "af_heart", "bf_emma") or weighted blend for lively theatrical tone
   voice: "af_heart:0.65,bf_emma:0.35"
   speed: 1.08
   dynamic_expression: true
 
-ui:
-  audio_reactive_orb: true
+memory:
+  enabled: true
+  lazy_load: true
 
 assistant:
   location: "Salem, Tamil Nadu"
-  proactive_interval_seconds: 300
-  enable_morning_briefing: true
-  enable_proactive_daemon: true
+  proactive_interval_seconds: 600
+  enable_morning_briefing: false
+  enable_proactive_daemon: false
+  low_ram_gc: true
+
+ui:
+  audio_reactive_orb: true
+  fps: 25
 
 paths:
   memory_db: "memory_db"

@@ -9,15 +9,25 @@ from config_loader import load_config
 
 
 class STTEngine:
-    def __init__(self, model_size=None, device=None, compute_type=None):
+    def __init__(
+        self, model_size=None, device=None, compute_type=None, cpu_threads=None
+    ):
         cfg = load_config()["stt"]
         model_size = model_size or cfg["model"]
         device = device or cfg["device"]
         compute_type = compute_type or cfg["compute_type"]
+        cpu_threads = int(cpu_threads or cfg.get("cpu_threads", 4))
 
-        print(f"Initializing STT Engine with model '{model_size}' on '{device}'...")
-        # Under low resource (Ryzen 5 5600G CPU), using CPU with int8 quantization
-        self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
+        print(
+            f"Initializing STT Engine with model '{model_size}' on '{device}' (threads={cpu_threads})..."
+        )
+        # Under 8GB DDR4 / Ryzen 5 5600G, int8 quantization + capped cpu_threads saves RAM & avoids starving Ollama
+        self.model = WhisperModel(
+            model_size,
+            device=device,
+            compute_type=compute_type,
+            cpu_threads=cpu_threads,
+        )
         self.sample_rate = 16000
         self.wake_words = [w.lower() for w in cfg.get("wake_words", ["hello"])]
         self.pause_threshold = float(cfg.get("pause_threshold", 0.8))

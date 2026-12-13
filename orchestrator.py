@@ -1,3 +1,4 @@
+import gc
 import json
 import os
 import re
@@ -24,9 +25,13 @@ class FurinaOrchestrator:
         self.tts_voice = self.cfg["tts"].get("voice", "af_heart:0.65,bf_emma:0.35")
         self.tts_speed = float(self.cfg["tts"].get("speed", 1.08))
 
+        mem_cfg = self.cfg.get("memory", {})
         self.memory = MemoryManager(
-            db_path=self.cfg["paths"].get("memory_db", "memory_db")
+            db_path=self.cfg["paths"].get("memory_db", "memory_db"),
+            enabled=bool(mem_cfg.get("enabled", True)),
+            lazy_load=bool(mem_cfg.get("lazy_load", True)),
         )
+        self.low_ram_gc = bool(self.cfg["assistant"].get("low_ram_gc", True))
         self.reminders = ReminderManager(
             reminders_file=self.cfg["paths"].get(
                 "reminders_file", "memory_db/reminders.json"
@@ -530,6 +535,8 @@ User Query: {user_prompt}
             self.guardrails.log_event(
                 "PIPELINE", "COMPLETE", "Transaction completed successfully."
             )
+            if self.low_ram_gc:
+                gc.collect()
             return {
                 "route": route,
                 "text": final_response,

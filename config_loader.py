@@ -7,16 +7,17 @@ DEFAULT_CONFIG = {
     "llm": {
         "model": "gemma4:e2b",
         "temperature": 0.7,
-        "max_agent_steps": 5,
+        "max_agent_steps": 3,
     },
     "stt": {
-        "model": "base.en",
+        "model": "tiny.en",
         "device": "cpu",
         "compute_type": "int8",
+        "cpu_threads": 4,
         "wake_words": ["hello", "furina", "jarvis"],
         "pause_threshold": 0.8,
-        "phrase_time_limit": 15.0,
-        "wake_word_timeout": 5.0,
+        "phrase_time_limit": 12.0,
+        "wake_word_timeout": 4.0,
     },
     "tts": {
         "model_path": "kokoro-v1.0.onnx",
@@ -25,14 +26,20 @@ DEFAULT_CONFIG = {
         "speed": 1.08,
         "dynamic_expression": True,
     },
+    "memory": {
+        "enabled": True,
+        "lazy_load": True,
+    },
     "ui": {
         "audio_reactive_orb": True,
+        "fps": 25,
     },
     "assistant": {
         "location": "Salem, Tamil Nadu",
-        "proactive_interval_seconds": 300,
-        "enable_morning_briefing": True,
-        "enable_proactive_daemon": True,
+        "proactive_interval_seconds": 600,
+        "enable_morning_briefing": False,
+        "enable_proactive_daemon": False,
+        "low_ram_gc": True,
     },
     "paths": {
         "memory_db": "memory_db",

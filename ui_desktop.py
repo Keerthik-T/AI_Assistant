@@ -179,7 +179,8 @@ class OrbWidget(QWidget):
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.animate)
-        self.timer.start(25)  # ~40 FPS for fluid ring + audio reaction
+        fps = max(15, min(60, int(load_config().get("ui", {}).get("fps", 25))))
+        self.timer.start(int(1000 / fps))
 
     def set_audio_level(self, level: float):
         self.audio_level = max(0.0, min(1.0, float(level)))
