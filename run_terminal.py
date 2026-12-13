@@ -217,20 +217,24 @@ def main():
         try:
             if mic_available:
                 print(f"{Colors.BLUE}Listening for wake-word...{Colors.ENDC}")
-                if not stt.listen_for_wake_word(r, mic):
+                # Passive wake-word listening loop
+                matched, inline_cmd = stt.listen_for_wake_word(r, mic)
+                if not matched:
                     continue
 
-                play_activation_sound()
-                print(
-                    f"{Colors.GREEN}{Colors.BOLD}*Speak now! Lady Furina is listening...*{Colors.ENDC}"
-                )
-
-                prompt = stt.listen_and_transcribe(r, mic).strip()
-                if not prompt:
+                if inline_cmd:
+                    prompt = inline_cmd
+                else:
+                    play_activation_sound()
                     print(
-                        f"{Colors.WARNING}No command detected or transcription was empty.{Colors.ENDC}\n"
+                        f"{Colors.GREEN}{Colors.BOLD}*Speak now! Lady Furina is listening...*{Colors.ENDC}"
                     )
-                    continue
+                    prompt = stt.listen_and_transcribe(r, mic).strip()
+                    if not prompt:
+                        print(
+                            f"{Colors.WARNING}No command detected or transcription was empty.{Colors.ENDC}\n"
+                        )
+                        continue
 
                 print(
                     f"{Colors.WARNING}{Colors.BOLD}Dear Audience > {Colors.ENDC}{prompt}\n"

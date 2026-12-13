@@ -60,28 +60,40 @@ class STTEngine:
 
     def listen_for_wake_word(
         self, recognizer: sr.Recognizer, microphone: sr.Microphone
-    ) -> bool:
+    ) -> tuple[bool, str]:
         """
         Continuously listens for any configured wake-word using the single loaded model.
+        Returns (matched, inline_command) so users can say either 'hello' OR
+        'hello what is the weather' in one breath.
         """
+        import re
+
         try:
             with microphone as source:
                 audio = recognizer.listen(
                     source,
                     timeout=self.wake_word_timeout,
-                    phrase_time_limit=4.0,
+                    phrase_time_limit=6.0,
                 )
-            text = self.transcribe_sr_audio(audio).lower()
+            text = self.transcribe_sr_audio(audio).strip()
             if text:
                 print(f'[Speech Heard]: "{text}"')
-            words = [w.strip(".,!?") for w in text.split()]
-            return any(wake in words for wake in self.wake_words)
+            text_lower = text.lower()
+            words = [w.strip(".,!?") for w in text_lower.split()]
+            matched_wake = next((w for w in self.wake_words if w in words), None)
+            if not matched_wake:
+                return False, ""
+
+            # Extract any inline command spoken after the wake-word
+            pattern = rf"^.*?\b{re.escape(matched_wake)}\b[\s,.:;!?-]*"
+            remainder = re.sub(pattern, "", text, count=1, flags=re.IGNORECASE).strip()
+            return True, remainder
         except sr.WaitTimeoutError:
-            return False
+            return False, ""
         except Exception as e:
             print(f"[STTEngine Wake-Word] Error: {e}")
             time.sleep(0.5)
-            return False
+            return False, ""
 
     def listen_and_transcribe(
         self, recognizer: sr.Recognizer, microphone: sr.Microphone
@@ -95,11 +107,17 @@ class STTEngine:
             with microphone as source:
                 audio = recognizer.listen(
                     source,
-                    timeout=5.0,
+                    timeout=6.0,
                     phrase_time_limit=self.phrase_time_limit,
                 )
-            return self.transcribe_sr_audio(audio)
+            text = self.transcribe_sr_audio(audio).strip()
+            if text:
+                print(f'[Command Heard]: "{text}"')
+            else:
+                print("[Command Heard]: (empty)")
+            return text
         except sr.WaitTimeoutError:
+            print("[Audio] Timeout: no speech detected after wake-word.")
             return ""
         except Exception as e:
             print(f"Failed to listen/transcribe: {e}")

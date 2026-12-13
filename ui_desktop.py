@@ -118,6 +118,10 @@ class FurinaWorker(QThread):
             with self.mic as source:
                 self.r.adjust_for_ambient_noise(source, duration=2)
                 self.r.energy_threshold = max(self.r.energy_threshold, 300)
+                self.r.dynamic_energy_threshold = False
+                print(
+                    f"[Desktop Orb] Mic calibrated (energy_threshold={self.r.energy_threshold})."
+                )
             mic_ready = True
         except Exception as e:
             print(
@@ -143,11 +147,22 @@ class FurinaWorker(QThread):
 
                 if self._listen_now_requested:
                     self._listen_now_requested = False
-                elif not self.stt.listen_for_wake_word(self.r, self.mic):
+                    inline_cmd = ""
+                else:
+                    matched, inline_cmd = self.stt.listen_for_wake_word(
+                        self.r, self.mic
+                    )
+                    if not matched:
+                        continue
+
+                if inline_cmd:
+                    print(f'[Inline Command]: "{inline_cmd}"')
+                    self._run_prompt(inline_cmd)
                     continue
 
                 self.state_changed.emit("listening")
                 play_activation_sound()
+                print("[Desktop Orb] Wake-word heard! Listening for command...")
 
                 prompt = self.stt.listen_and_transcribe(self.r, self.mic).strip()
                 if not prompt:
