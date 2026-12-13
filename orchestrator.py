@@ -2,6 +2,8 @@ import json
 import os
 import re
 import threading
+from collections import deque
+from datetime import datetime
 
 from config_loader import load_config
 from guardrails import SecurityGuardrails
@@ -19,8 +21,8 @@ class FurinaOrchestrator:
         self.default_location = self.cfg["assistant"].get(
             "location", "Salem, Tamil Nadu"
         )
-        self.tts_voice = self.cfg["tts"].get("voice", "af_bella")
-        self.tts_speed = float(self.cfg["tts"].get("speed", 1.05))
+        self.tts_voice = self.cfg["tts"].get("voice", "af_heart:0.65,bf_emma:0.35")
+        self.tts_speed = float(self.cfg["tts"].get("speed", 1.08))
 
         self.memory = MemoryManager(
             db_path=self.cfg["paths"].get("memory_db", "memory_db")
@@ -41,6 +43,7 @@ class FurinaOrchestrator:
         self.audio_output_path = os.path.join("static", "response.wav")
         self.is_sleeping = False
         self.pipeline_lock = threading.Lock()
+        self.chat_history = deque(maxlen=6)
 
     def set_confirm_callback(self, callback):
         self.guardrails.set_confirm_callback(callback)
@@ -50,13 +53,20 @@ class FurinaOrchestrator:
         """Interrupts active TTS playback."""
         self.tts.stop()
 
-    def _synthesize_clean(self, text: str, speed: float = None) -> bool:
-        """
-        Strips stage directions, parentheticals, URLs, and stray punctuation
-        before streaming speech via Kokoro TTS.
-        """
-        speed = speed if speed is not None else self.tts_speed
+    def _get_time_context(self) -> str:
+        now = datetime.now()
+        hour = now.hour
+        if 5 <= hour < 12:
+            period = "morning"
+        elif 12 <= hour < 17:
+            period = "afternoon"
+        elif 17 <= hour < 22:
+            period = "evening"
+        else:
+            period = "late night"
+        return f"Current local time: {now.strftime('%A, %I:%M %p')} ({period})."
 
+    def _clean_sentence_text(self, text: str) -> str:
         clean_text = re.sub(r"\*.*?\*", "", text, flags=re.DOTALL)
         clean_text = re.sub(r"\(.*?\)", "", clean_text, flags=re.DOTALL)
         clean_text = re.sub(r"\[.*?\]", "", clean_text, flags=re.DOTALL)
@@ -74,24 +84,72 @@ class FurinaOrchestrator:
         clean_text = re.sub(r"\s*([.,?!])", r"\1", clean_text)
         clean_text = re.sub(r"([.,?!])\1+", r"\1", clean_text)
 
-        # Preserve expressive ! and ? endings for lively TTS prosody
         clean_text = clean_text.strip().strip(", ")
-        if not clean_text:
-            clean_text = "I have fetched the information for you!"
-        elif clean_text[-1] not in ".!?":
+        if clean_text and clean_text[-1] not in ".!?":
             clean_text += "."
+        return clean_text
+
+    def _build_expressive_segments(self, raw_text: str, base_speed: float) -> list:
+        """
+        Splits text into sentences and modulates voice blend & speed per sentence
+        using stage-direction cues (*gasps*, *laughs*, *sighs*) and punctuation (!, ?).
+        """
+        if not self.tts.dynamic_expression:
+            cleaned = self._clean_sentence_text(raw_text)
+            if not cleaned:
+                cleaned = "I have fetched the information for you!"
+            return [(cleaned, self.tts_voice, base_speed)]
+
+        # Split while keeping sentence-ending punctuation
+        raw_parts = re.split(r"(?<=[.!?])\s+", raw_text.strip())
+        segments = []
+        for part in raw_parts:
+            part_lower = part.lower()
+            cleaned = self._clean_sentence_text(part)
+            if not cleaned or cleaned in (".", "!", "?"):
+                continue
+
+            speed = base_speed
+            voice = self.tts_voice
+
+            if any(
+                cue in part_lower
+                for cue in ("*gasp", "*laugh", "*cheer", "*sparkl", "*wink", "*clap")
+            ) or cleaned.endswith("!"):
+                speed = round(base_speed * 1.07, 3)
+                voice = "af_heart:0.75,bf_emma:0.25"
+            elif any(
+                cue in part_lower for cue in ("*sigh", "*yawn", "*whisper", "*murmur")
+            ):
+                speed = round(base_speed * 0.93, 3)
+                voice = "bf_emma:0.65,af_bella:0.35"
+            elif cleaned.endswith("?"):
+                speed = round(base_speed * 1.02, 3)
+
+            segments.append((cleaned, voice, speed))
+
+        if not segments:
+            segments.append(
+                ("I have fetched the information for you!", self.tts_voice, base_speed)
+            )
+        return segments
+
+    def _synthesize_clean(
+        self, text: str, speed: float = None, on_audio_level=None
+    ) -> bool:
+        """
+        Builds expressive vocal segments and streams them via Kokoro TTS.
+        """
+        base_speed = speed if speed is not None else self.tts_speed
+        segments = self._build_expressive_segments(text, base_speed)
+        spoken_preview = " ".join(seg[0] for seg in segments)
 
         self.guardrails.log_event(
             "TTS_ENGINE",
             "SYNTHESIS_START",
-            f"Synthesizing clean vocal response: '{clean_text}' using voice: {self.tts_voice}",
+            f"Synthesizing clean vocal response: '{spoken_preview}' using voice: {self.tts_voice}",
         )
-        return self.tts.synthesize(
-            clean_text,
-            self.audio_output_path,
-            voice=self.tts_voice,
-            speed=speed,
-        )
+        return self.tts.speak_segments(segments, on_audio_level=on_audio_level)
 
     def _parse_agent_decision(self, raw_text: str) -> dict:
         """
@@ -100,11 +158,9 @@ class FurinaOrchestrator:
         """
         text = raw_text.strip()
 
-        # 1. Strip markdown code fences if present
         fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
         candidate = fenced.group(1) if fenced else text
 
-        # 2. Try direct JSON or first JSON object substring
         json_match = re.search(r"\{.*\}", candidate, re.DOTALL)
         if json_match:
             try:
@@ -121,7 +177,6 @@ class FurinaOrchestrator:
             except json.JSONDecodeError:
                 pass
 
-        # 3. Fallback: Legacy XML <TOOL: name>arg</TOOL>
         tool_match = re.search(
             r"<TOOL:\s*(.*?)\s*>(.*?)</TOOL>", text, re.DOTALL | re.IGNORECASE
         )
@@ -141,11 +196,9 @@ class FurinaOrchestrator:
         return {"type": "raw", "text": text}
 
     def _coerce_arg(self, args, key: str, index: int = 0, default: str = "") -> str:
-        """Extracts an argument cleanly whether args is a dict, list, or pipe-delimited string."""
         if isinstance(args, dict):
             if key in args:
                 return str(args[key])
-            # Fallback to first value if single-key dict
             if index == 0 and len(args) == 1:
                 return str(next(iter(args.values())))
             return default
@@ -157,7 +210,6 @@ class FurinaOrchestrator:
         return default
 
     def _dispatch_tool(self, tool_name: str, args) -> tuple[str, str]:
-        """Executes the requested tool and returns (route, tool_output)."""
         if tool_name == "web_search":
             return "web_search", self.tools.web_search(self._coerce_arg(args, "query"))
         if tool_name in ("metrics", "get_system_metrics"):
@@ -258,10 +310,21 @@ class FurinaOrchestrator:
             if scratchpad
             else "(No tools executed yet for this request.)"
         )
+        recent_chat = (
+            "\n".join(f"User: {u}\nFurina: {a}" for u, a in self.chat_history)
+            if self.chat_history
+            else "(Start of conversation.)"
+        )
         mem_block = f"\n{memory_context}\n" if memory_context else ""
+        time_ctx = self._get_time_context()
 
-        return f"""You are Furina de Fontaine, a theatrical AI agent with Jarvis-level competence.
+        return f"""You are Furina de Fontaine — expressive, witty, affectionate, dramatic, and hyper-competent like J.A.R.V.I.S.
+Speak naturally like a real companion: punchy, charismatic, warm, and alive (use ! and ? naturally, plus brief cues like *gasps* or *laughs* when fitting, without rambling).
+{time_ctx}
 {mem_block}
+Recent Conversation:
+{recent_chat}
+
 Available tools:
 - web_search: {{"query": "..."}}
 - get_system_metrics: {{}}
@@ -293,7 +356,7 @@ Respond ONLY with valid JSON in one of these two formats:
 1) To call a tool:
 {{"tool": "tool_name", "args": {{"param": "value"}}}}
 2) When you have enough information to answer:
-{{"answer": "Your concise, lively, theatrical 2-4 sentence response (use ! and ? naturally for expressive speech)"}}
+{{"answer": "Your concise, lively, theatrical 1-3 sentence spoken response (use ! and ? naturally for expressive speech)"}}
 
 Previous steps in this turn:
 {history_block}
@@ -301,7 +364,12 @@ Previous steps in this turn:
 User Query: {user_prompt}
 """
 
-    def route_and_execute(self, prompt: str, on_speak_callback=None) -> dict:
+    def route_and_execute(
+        self,
+        prompt: str,
+        on_speak_callback=None,
+        on_audio_level=None,
+    ) -> dict:
         with self.pipeline_lock:
             self.guardrails.security_logs = []
             self.guardrails.log_event(
@@ -323,17 +391,19 @@ User Query: {user_prompt}
                     ).strip()
                     prompt = re.sub(r"^[,\s:\-\?!]+", "", prompt).strip()
                     if not prompt:
-                        prompt = "Hello"
+                        prompt = "Hello!"
                 else:
                     self.guardrails.log_event(
                         "PIPELINE",
                         "BLOCKED",
                         "Input ignored. Furina is currently sleeping.",
                     )
-                    canned_response = "*mumbles sleepily* Zzz... Address me as 'hey furina' to wake me..."
+                    canned_response = "*mumbles sleepily* Zzz... Address me as hey furina to wake me..."
                     if on_speak_callback:
                         on_speak_callback()
-                    self._synthesize_clean(canned_response)
+                    self._synthesize_clean(
+                        canned_response, on_audio_level=on_audio_level
+                    )
                     return {
                         "route": "sleeping",
                         "text": canned_response,
@@ -347,10 +417,12 @@ User Query: {user_prompt}
                 )
                 if re.search(sleep_pattern, prompt_lower):
                     self.is_sleeping = True
-                    canned_response = "*yawns elegantly* Good night, my dear audience! I shall retire... Zzz..."
+                    canned_response = "*yawns elegantly* Good night, my dear! I shall rest my eyes... Zzz..."
                     if on_speak_callback:
                         on_speak_callback()
-                    self._synthesize_clean(canned_response)
+                    self._synthesize_clean(
+                        canned_response, on_audio_level=on_audio_level
+                    )
                     return {
                         "route": "sleeping",
                         "text": canned_response,
@@ -368,7 +440,7 @@ User Query: {user_prompt}
                 canned_response = "*gasps dramatically* Access denied! You cannot bypass my grand tribunal!"
                 if on_speak_callback:
                     on_speak_callback()
-                self._synthesize_clean(canned_response)
+                self._synthesize_clean(canned_response, on_audio_level=on_audio_level)
                 return {
                     "route": "blocked",
                     "text": canned_response,
@@ -424,7 +496,6 @@ User Query: {user_prompt}
                         final_response = output_result["processed_response"]
                         break
 
-                    # Raw fallback
                     raw_response = self.llm.query(
                         f"{memory_context}\n\n{processed_prompt}".strip()
                     )
@@ -433,22 +504,28 @@ User Query: {user_prompt}
                     break
 
                 if not final_response:
-                    # Max steps reached; ask LLM to summarize observations
                     summary_prompt = (
                         f"The user asked: '{processed_prompt}'.\n"
                         f"Here is what you observed from your tools:\n"
                         + "\n".join(scratchpad)
-                        + "\nPresent the final answer concisely and theatrically!"
+                        + "\nPresent the final answer concisely, lively, and theatrically!"
                     )
                     raw_response = self.llm.query(summary_prompt)
                     output_result = self.guardrails.process_output(raw_response)
                     final_response = output_result["processed_response"]
 
+            # Save turn to short-term conversation memory
+            self.chat_history.append((processed_prompt, final_response))
+
             print(f"\n\033[96m🎭 Lady Furina: {final_response}\033[0m\n")
 
             if on_speak_callback:
                 on_speak_callback()
-            self._synthesize_clean(final_response, speed=self.tts_speed)
+            self._synthesize_clean(
+                final_response,
+                speed=self.tts_speed,
+                on_audio_level=on_audio_level,
+            )
 
             self.guardrails.log_event(
                 "PIPELINE", "COMPLETE", "Transaction completed successfully."

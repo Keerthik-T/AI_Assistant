@@ -21,8 +21,12 @@ DEFAULT_CONFIG = {
     "tts": {
         "model_path": "kokoro-v1.0.onnx",
         "voices_path": "voices-v1.0.bin",
-        "voice": "af_bella",
-        "speed": 1.05,
+        "voice": "af_heart:0.65,bf_emma:0.35",
+        "speed": 1.08,
+        "dynamic_expression": True,
+    },
+    "ui": {
+        "audio_reactive_orb": True,
     },
     "assistant": {
         "location": "Salem, Tamil Nadu",

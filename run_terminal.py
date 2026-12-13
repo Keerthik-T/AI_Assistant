@@ -172,11 +172,19 @@ def main():
             )
 
     if cfg["assistant"].get("enable_morning_briefing", True):
-        print(f"{Colors.CYAN}🎭 Lady Furina (Startup Morning Briefing):{Colors.ENDC}")
+        from datetime import datetime
+
+        hour = datetime.now().hour
+        greeting = (
+            "Good Morning"
+            if 5 <= hour < 12
+            else ("Good Afternoon" if 12 <= hour < 17 else "Good Evening")
+        )
+        print(f"{Colors.CYAN}🎭 Lady Furina (Startup Briefing):{Colors.ENDC}")
         briefing_prompt = (
-            "Search the web for the latest cybersecurity and tech news for today. "
-            "Give me a theatrical 'Good Morning' greeting, tell me systems are online, "
-            "and suggest 3 new tech topics I should learn today based on the news."
+            f"Search the web for the latest cybersecurity and tech news for today. "
+            f"Give me a lively, theatrical '{greeting}' greeting, tell me systems are online, "
+            f"and suggest 3 new tech topics I should learn today based on the news."
         )
         try:
             result = orchestrator.route_and_execute(briefing_prompt)

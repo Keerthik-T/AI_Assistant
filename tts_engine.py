@@ -15,10 +15,11 @@ class TTSEngine:
         self.voices_path = voices_path or cfg["voices_path"]
         self.default_voice = cfg.get("voice", "af_heart:0.65,bf_emma:0.35")
         self.default_speed = float(cfg.get("speed", 1.08))
+        self.dynamic_expression = bool(cfg.get("dynamic_expression", True))
         self.kokoro = None
         self._stop_event = threading.Event()
+        self._voice_cache = {}
 
-        # Lazy-load the model to prevent crash if running before models download finishes
         if os.path.exists(self.model_path) and os.path.exists(self.voices_path):
             self.load_model()
         else:
@@ -37,10 +38,13 @@ class TTSEngine:
     def _resolve_voice(self, voice_spec: str):
         """
         Resolves either a single voice name (e.g. 'af_heart') or a weighted blend
-        (e.g. 'af_heart:0.65,bf_emma:0.35') into a Kokoro voice argument.
+        (e.g. 'af_heart:0.65,bf_emma:0.35') into a Kokoro voice argument (cached).
         """
         if not isinstance(voice_spec, str) or "," not in voice_spec:
             return voice_spec
+
+        if voice_spec in self._voice_cache:
+            return self._voice_cache[voice_spec]
 
         parts = [p.strip() for p in voice_spec.split(",") if p.strip()]
         styles = []
@@ -62,10 +66,12 @@ class TTSEngine:
 
         if not styles:
             return "af_bella"
+
         total = sum(weights) or 1.0
         blended = np.zeros_like(styles[0], dtype=np.float32)
         for style, weight in zip(styles, weights):
             blended += style * (weight / total)
+        self._voice_cache[voice_spec] = blended
         return blended
 
     def stop(self):
@@ -73,19 +79,34 @@ class TTSEngine:
         self._stop_event.set()
 
     def synthesize(
-        self, text: str, output_path: str = "", voice: str = None, speed: float = None
+        self,
+        text: str,
+        output_path: str = "",
+        voice: str = None,
+        speed: float = None,
+        on_audio_level=None,
     ) -> bool:
-        return self.synthesize_stream(text, voice=voice, speed=speed)
+        return self.synthesize_stream(
+            text, voice=voice, speed=speed, on_audio_level=on_audio_level
+        )
 
     def synthesize_stream(
-        self, text: str, voice: str = None, speed: float = None
+        self, text: str, voice: str = None, speed: float = None, on_audio_level=None
     ) -> bool:
-        """
-        Synthesize text into speech and stream it live to the speakers.
-        Supports interruption via stop() and voice blending.
-        """
+        """Streams a single text block to speakers."""
         voice_spec = voice or self.default_voice
         speed = speed if speed is not None else self.default_speed
+        return self.speak_segments(
+            [(text, voice_spec, speed)], on_audio_level=on_audio_level
+        )
+
+    def speak_segments(self, segments: list, on_audio_level=None) -> bool:
+        """
+        Streams a list of (text, voice_spec, speed) tuples continuously over a single
+        audio stream, emitting normalized RMS audio levels (0.0 - 1.0) for reactive UI.
+        """
+        if not segments:
+            return False
         self._stop_event.clear()
 
         try:
@@ -94,31 +115,44 @@ class TTSEngine:
                 print("Cannot synthesize: Kokoro models are not loaded.")
                 return False
 
-            resolved_voice = self._resolve_voice(voice_spec)
-            print(f"Streaming text: '{text}' using voice profile '{voice_spec}'...")
-
             import sounddevice as sd
 
-            async def _stream():
+            async def _stream_all():
                 stream = None
                 try:
-                    async for samples, sample_rate in self.kokoro.create_stream(
-                        text, voice=resolved_voice, speed=speed, lang="en-us"
-                    ):
+                    for text, voice_spec, speed in segments:
                         if self._stop_event.is_set():
                             break
-                        if stream is None:
-                            stream = sd.OutputStream(
-                                samplerate=sample_rate, channels=1, dtype="float32"
-                            )
-                            stream.start()
-                        stream.write(samples.astype("float32"))
+                        if not text.strip():
+                            continue
+                        resolved_voice = self._resolve_voice(
+                            voice_spec or self.default_voice
+                        )
+                        spd = speed if speed is not None else self.default_speed
+                        async for samples, sample_rate in self.kokoro.create_stream(
+                            text, voice=resolved_voice, speed=spd, lang="en-us"
+                        ):
+                            if self._stop_event.is_set():
+                                break
+                            samples_f32 = samples.astype("float32")
+                            if stream is None:
+                                stream = sd.OutputStream(
+                                    samplerate=sample_rate, channels=1, dtype="float32"
+                                )
+                                stream.start()
+                            if on_audio_level is not None:
+                                rms = float(np.sqrt(np.mean(samples_f32**2)))
+                                level = min(1.0, rms * 4.5)
+                                on_audio_level(level)
+                            stream.write(samples_f32)
                 finally:
+                    if on_audio_level is not None:
+                        on_audio_level(0.0)
                     if stream is not None:
                         stream.stop()
                         stream.close()
 
-            asyncio.run(_stream())
+            asyncio.run(_stream_all())
             return True
 
         except Exception as e:

@@ -23,6 +23,10 @@ tts:
   # Single voice (e.g. "af_heart", "bf_emma") or weighted blend for lively theatrical tone
   voice: "af_heart:0.65,bf_emma:0.35"
   speed: 1.08
+  dynamic_expression: true
+
+ui:
+  audio_reactive_orb: true
 
 assistant:
   location: "Salem, Tamil Nadu"
