@@ -14,7 +14,7 @@ DEFAULT_CONFIG = {
         "device": "cpu",
         "compute_type": "int8",
         "cpu_threads": 4,
-        "wake_words": ["hello", "furina", "jarvis"],
+        "wake_words": ["hello", "furina"],
         "pause_threshold": 0.8,
         "phrase_time_limit": 12.0,
         "wake_word_timeout": 4.0,

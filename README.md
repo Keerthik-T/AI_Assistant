@@ -5,7 +5,7 @@ FurinaOS is a fully localized, voice-activated AI assistant designed to run seam
 ## 🚀 Features
 
 * **Desktop Orb UI (`ui_desktop.py`):** A frameless, draggable, translucent desktop widget that pulses and changes color based on Furina's state (Idle, Listening, Thinking, Speaking), with a right-click context menu (*Ask Furina (Text)*, *Stop Speaking*, *Toggle Sleep / Wake*, *Exit*), single-click speech interruption ("barge-in"), and GUI confirmation dialogs.
-* **Wake-Word & Dynamic VAD STT (`stt_engine.py`):** Passively listens for configurable wake-words (`"hello"`, `"furina"`, `"jarvis"`) using a single `faster-whisper` (`base.en`, `int8`) model instance and dynamically stops recording when you finish speaking.
+* **Wake-Word & Dynamic VAD STT (`stt_engine.py`):** Passively listens for configurable wake-words (`"hello"`, `"furina"`) using a single `faster-whisper` (`base.en`, `int8`) model instance and dynamically stops recording when you finish speaking.
 * **Multi-Step ReAct Orchestrator (`orchestrator.py`):** Uses structured JSON tool calling (with XML fallback) in a multi-step ReAct loop (up to 5 steps) to chain actions like file I/O, web search, system metrics, clipboard read/write, browser URL opening, media control, and YouTube transcript summarization.
 * **Long-Term RAG & Persistent Memory (`memory_manager.py`):** Powered by ChromaDB (`memory_db/`), automatically retrieving relevant knowledge base notes and user preferences (`remember` / `recall`).
 * **Reminders & Proactive Daemon (`reminder_manager.py`):** JSON-backed timers and reminders (`memory_db/reminders.json`) plus a thread-safe background daemon for periodic weather and tech news briefings.
@@ -87,7 +87,7 @@ If you prefer to see the raw text outputs, logs, and STT transcripts:
 * **Via Script:** Run `python run_terminal.py`
 * **Via Batch:** Double click `furina_terminal.bat`
 
-Once the system initializes, the daemon will begin listening. Simply say **"hello"**, **"furina"**, or **"jarvis"** followed by your command to interact with FurinaOS. Configuration options (models, wake-words, location, voice speed) can be adjusted in `config.yaml`.
+Once the system initializes, the daemon will begin listening. Simply say **"hello"** or **"furina"** followed by your command to interact with FurinaOS. Configuration options (models, wake-words, location, voice speed) can be adjusted in `config.yaml`.
 
 ## 🐳 Docker Deployment (Terminal Mode)
 
