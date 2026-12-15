@@ -1,16 +1,28 @@
 # FurinaOS Centralized Configuration
 
 llm:
+  provider: "ollama"
   model: "gemma4:e2b"
   temperature: 0.7
   max_agent_steps: 5
+  ollama:
+    host: ""
+    connect_timeout: 3
+    read_timeout: 120
+    keep_alive: "10m"
+    num_ctx: 4096
+    unload_previous_on_switch: false
+  model_profiles:
+    "gemma4:e2b":
+      tool_mode: "auto"
 
 stt:
   model: "base.en"
   device: "cpu"
   compute_type: "int8"
+  language: "en"
   wake_words:
-    - "hello"
+    - "hey furina"
     - "furina"
     - "jarvis"
   pause_threshold: 0.8
@@ -23,6 +35,7 @@ tts:
   # Single voice (e.g. "af_heart", "bf_emma") or weighted blend for lively theatrical tone
   voice: "af_heart:0.65,bf_emma:0.35"
   speed: 1.08
+  lang: "en-us"
   dynamic_expression: true
 
 ui:
@@ -33,8 +46,13 @@ assistant:
   proactive_interval_seconds: 300
   enable_morning_briefing: true
   enable_proactive_daemon: true
+  quiet_hours: []
 
 paths:
   memory_db: "memory_db"
   knowledge_dir: "knowledge"
   reminders_file: "memory_db/reminders.json"
+  allowed_dirs: []
+
+history:
+  retain_days: 0

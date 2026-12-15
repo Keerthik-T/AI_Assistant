@@ -1,18 +1,52 @@
 import os
+import shlex
 import subprocess
+import sys
 import time
 import urllib.parse
 import webbrowser
 from urllib.parse import parse_qs, urlparse
 
 import psutil
-import pyautogui
-import pyperclip
 import requests
-import send2trash
-from bs4 import BeautifulSoup
-from PIL import ImageGrab
 from youtube_transcript_api import YouTubeTranscriptApi
+
+from tool_registry import ToolRegistry, ToolSpec, coerce_arg
+
+
+POWER_COMMANDS = {
+    "win32": {
+        "lock": ["rundll32.exe", "user32.dll,LockWorkStation"],
+        "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
+        "restart": ["shutdown", "/r", "/t", "0"],
+    },
+    "linux": {
+        "lock": ["loginctl", "lock-session"],
+        "sleep": ["systemctl", "suspend"],
+        "restart": ["systemctl", "reboot"],
+    },
+    "darwin": {
+        "lock": ["pmset", "displaysleepnow"],
+        "sleep": ["pmset", "sleepnow"],
+        "restart": ["osascript", "-e", 'tell app "System Events" to restart'],
+    },
+}
+
+
+def build_power_command(
+    action: str, platform_name: str | None = None
+) -> list[str] | None:
+    """Return the OS-specific command list for system_power, or None if unsupported."""
+    plat = (platform_name or sys.platform).lower()
+    if plat.startswith("linux"):
+        plat_key = "linux"
+    elif plat.startswith("win"):
+        plat_key = "win32"
+    elif plat == "darwin":
+        plat_key = "darwin"
+    else:
+        return None
+    return POWER_COMMANDS.get(plat_key, {}).get(action)
 
 
 class AgentTools:
@@ -27,6 +61,8 @@ class AgentTools:
 
     def set_confirm_callback(self, callback):
         self.confirm_callback = callback
+        if hasattr(self, "_policy") and self._policy is not None:
+            self._policy.confirm_callback = callback
 
     def _ask_confirmation(self, title: str, prompt_msg: str) -> bool:
         if self.confirm_callback is not None:
@@ -37,13 +73,6 @@ class AgentTools:
         except EOFError:
             response = "n"
         return response in ["y", "yes"]
-
-    def _get_guardrails(self):
-        if not self.guardrails:
-            from guardrails import SecurityGuardrails
-
-            self.guardrails = SecurityGuardrails()
-        return self.guardrails
 
     def web_search(self, query: str, max_results: int = 3) -> str:
         """
@@ -110,11 +139,6 @@ class AgentTools:
 
     def write_file(self, filepath: str, content: str) -> str:
         """Writes content to a file."""
-        if not self._ask_confirmation(
-            "Confirm File Write", f"Furina wants to write to file:\n{filepath}"
-        ):
-            return f"File write blocked by user for {filepath}."
-
         try:
             parent = os.path.dirname(os.path.abspath(filepath))
             if parent:
@@ -125,30 +149,32 @@ class AgentTools:
         except Exception as e:
             return f"Error writing file {filepath}: {e}"
 
-    def execute_arbitrary_command(self, cmd_string: str) -> str:
-        """Executes an arbitrary terminal command with user permission."""
-        if not self._ask_confirmation(
-            "Confirm Command Execution",
-            f"Furina wants to execute command:\n{cmd_string}",
-        ):
-            return f"Command execution blocked by user: {cmd_string}"
-
+    def execute_arbitrary_command(
+        self, cmd_string: str, timeout: int = 60, shell: bool = False
+    ) -> str:
+        """Executes a command with shlex.split, shell=False by default, timeout, and 20 KB cap."""
+        max_output_bytes = 20 * 1024
         try:
+            cmd_arg = cmd_string if shell else shlex.split(cmd_string)
+            if not cmd_arg:
+                return "Failed to execute command: empty command."
             result = subprocess.run(
-                cmd_string,
-                shell=True,
+                cmd_arg,
+                shell=shell,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                timeout=60,
+                timeout=timeout,
             )
             output = (
                 result.stdout.decode("utf-8", errors="replace")
                 + "\n"
                 + result.stderr.decode("utf-8", errors="replace")
-            )
-            if not output.strip():
+            ).strip()
+            if not output:
                 return f"Command executed successfully with return code {result.returncode} but no output."
-            return output.strip()
+            if len(output) > max_output_bytes:
+                return output[:max_output_bytes] + "\n... [OUTPUT TRUNCATED AT 20KB]"
+            return output
         except Exception as e:
             return f"Failed to execute command: {e}"
 
@@ -156,7 +182,8 @@ class AgentTools:
         try:
             cpu = psutil.cpu_percent(interval=0.1)
             ram = psutil.virtual_memory()
-            disk = psutil.disk_usage("C:\\")
+            root_path = os.path.abspath(os.sep)
+            disk = psutil.disk_usage(root_path)
 
             metrics = (
                 f"=== FurinaOS Performance Panel ===\n"
@@ -168,88 +195,20 @@ class AgentTools:
         except Exception as e:
             return f"Failed to acquire system performance metrics: {e}"
 
-    def execute_pc_command(self, executable: str, args: list = None) -> str:
-        try:
-            if executable == "start":
-                url = args[0] if args else "https://google.com"
-                webbrowser.open(url)
-                return "Opened default web browser."
-
-            cmd = [executable]
-            if args:
-                cmd.extend(args)
-
-            # Detect GUI applications to run them asynchronously
-            gui_apps = [
-                "notepad.exe",
-                "calc.exe",
-                "taskmgr.exe",
-                "explorer.exe",
-                "opera.exe",
-            ]
-            is_gui = any(gui in executable.lower() for gui in gui_apps)
-
-            if is_gui:
-                subprocess.Popen(cmd, shell=False)
-                return f"Successfully launched {executable}."
-            else:
-                # Capture terminal/console outputs for diagnostic tools (ping, netstat, nmap)
-                # Run command natively (shell=True is required on Windows for built-in commands like mkdir, dir)
-                result = subprocess.run(
-                    cmd,
-                    shell=True,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    timeout=30,
-                )
-
-                # Robustly decode output with multiple encoding attempts to prevent crash on non-UTF-8 console blocks
-                stdout_bytes = result.stdout or b""
-                stderr_bytes = result.stderr or b""
-
-                output = ""
-                for encoding in ["utf-8", "cp850", "cp1252"]:
-                    try:
-                        output = stdout_bytes.decode(encoding)
-                        break
-                    except UnicodeDecodeError:
-                        continue
-                else:
-                    output = stdout_bytes.decode("utf-8", errors="replace")
-
-                stderr_output = ""
-                for encoding in ["utf-8", "cp850", "cp1252"]:
-                    try:
-                        stderr_output = stderr_bytes.decode(encoding)
-                        break
-                    except UnicodeDecodeError:
-                        continue
-                else:
-                    stderr_output = stderr_bytes.decode("utf-8", errors="replace")
-
-                if stderr_output.strip():
-                    output = output.rstrip() + "\n" + stderr_output.strip()
-
-                if not output.strip():
-                    output = f"Command executed but returned no output. Return code: {result.returncode}"
-                return output
-        except Exception as e:
-            return f"Failed to execute command: {e}"
-
     def push_github(
         self,
         repo: str,
         filepath: str,
         content: str,
         commit_message: str,
-        token: str = "",
     ) -> str:
         """
         Commits and pushes a single file directly to a GitHub repository using the GitHub API.
-        repo format: 'username/repo_name'
+        Token is read strictly from FURINAOS_GITHUB_TOKEN environment variable.
         """
+        token = os.environ.get("FURINAOS_GITHUB_TOKEN", "").strip()
         if not token:
-            return "Error: GitHub Personal Access Token is required to push."
+            return "Error: FURINAOS_GITHUB_TOKEN environment variable is required to push."
 
         import base64
 
@@ -294,6 +253,10 @@ class AgentTools:
 
     def media_control(self, action: str) -> str:
         try:
+            import pyautogui
+        except ImportError as e:
+            return f"unavailable on this system: {e}"
+        try:
             if action == "playpause":
                 pyautogui.press("playpause")
             elif action == "next":
@@ -313,6 +276,10 @@ class AgentTools:
             return f"Failed media control: {e}"
 
     def take_screenshot(self) -> str:
+        try:
+            from PIL import ImageGrab
+        except ImportError as e:
+            return f"unavailable on this system: {e}"
         try:
             filename = "screenshot.png"
             img = ImageGrab.grab()
@@ -340,35 +307,31 @@ class AgentTools:
                 procs = sorted(procs, key=lambda p: p[1] or 0, reverse=True)[:5]
                 return f"Top 5 processes: {procs}"
             elif action == "kill":
+                target = process_name.strip().lower()
+                if not target:
+                    return "Exact process name is required to kill a process."
                 killed = False
                 for p in psutil.process_iter(["name"]):
-                    if (
-                        p.info["name"]
-                        and process_name.lower() in p.info["name"].lower()
-                    ):
+                    pname = p.info.get("name")
+                    if pname and pname.lower() == target:
                         p.kill()
                         killed = True
                 if killed:
-                    return f"Successfully killed process containing {process_name}."
-                return f"No process found matching {process_name}."
+                    return f"Successfully killed process '{process_name}'."
+                return f"No process found matching exact name '{process_name}'."
             return "Unknown process action."
         except Exception as e:
             return f"Failed to manage processes: {e}"
 
     def system_power(self, action: str) -> str:
+        cmd = build_power_command(action)
+        if cmd is None:
+            return (
+                f"Unsupported power action '{action}' on platform '{sys.platform}'."
+            )
         try:
-            if action == "lock":
-                subprocess.run("rundll32.exe user32.dll,LockWorkStation", shell=True)
-                return "System locked."
-            elif action == "sleep":
-                subprocess.run(
-                    "rundll32.exe powrprof.dll,SetSuspendState 0,1,0", shell=True
-                )
-                return "System put to sleep."
-            elif action == "restart":
-                subprocess.run("shutdown /r /t 0", shell=True)
-                return "System restarting."
-            return "Unknown power action."
+            subprocess.run(cmd, shell=False, check=False)
+            return f"System power action '{action}' executed."
         except Exception as e:
             return f"Power action failed: {e}"
 
@@ -381,6 +344,10 @@ class AgentTools:
 
     def delete_item(self, path: str) -> str:
         try:
+            import send2trash
+        except ImportError as e:
+            return f"unavailable on this system: {e}"
+        try:
             if os.path.exists(path):
                 send2trash.send2trash(path)
                 return f"Sent {path} to recycle bin safely."
@@ -392,7 +359,7 @@ class AgentTools:
         try:
             safe_query = urllib.parse.quote(query)
             uri = f"spotify:search:{safe_query}"
-            os.system(f"start {uri}")
+            webbrowser.open(uri)
             return f"Opened Spotify and searched for: {query}"
         except Exception as e:
             return f"Failed to open Spotify: {e}"
@@ -426,6 +393,10 @@ class AgentTools:
 
     def clipboard_read(self) -> str:
         try:
+            import pyperclip
+        except ImportError as e:
+            return f"unavailable on this system: {e}"
+        try:
             content = pyperclip.paste()
             if not content:
                 return "Clipboard is currently empty."
@@ -434,6 +405,10 @@ class AgentTools:
             return f"Failed to read clipboard: {e}"
 
     def clipboard_write(self, text: str) -> str:
+        try:
+            import pyperclip
+        except ImportError as e:
+            return f"unavailable on this system: {e}"
         try:
             pyperclip.copy(text)
             return "Copied text to clipboard."
@@ -477,3 +452,300 @@ class AgentTools:
         if not self.reminder_manager:
             return "Reminder manager is not initialized."
         return self.reminder_manager.cancel_reminder(reminder_id)
+
+
+def build_tool_registry(
+    tools: AgentTools,
+    guardrails=None,
+    default_location: str = "UTC",
+    policy=None,
+) -> ToolRegistry:
+    """Register all AgentTools methods into a ToolRegistry."""
+    if policy is not None:
+        tools._policy = policy
+    registry = ToolRegistry(policy=policy)
+
+    def _handle_write_file(args):
+        filepath = coerce_arg(args, "filepath", 0)
+        content = coerce_arg(args, "content", 1)
+        if not filepath:
+            return "write_file", "Error: missing filepath for write_file."
+        return "write_file", tools.write_file(filepath, content)
+
+    def _handle_execute(args):
+        raw_cmd = coerce_arg(args, "command")
+        if guardrails is not None and getattr(guardrails, "toggles", {}).get(
+            "command_whitelist", True
+        ):
+            cmd_parts = shlex.split(raw_cmd) if raw_cmd.strip() else []
+            if cmd_parts:
+                cmd_name = cmd_parts[0].lower().strip()
+                if (
+                    cmd_name in guardrails.command_guard.whitelist
+                    and guardrails.command_guard.whitelist[cmd_name] is None
+                ):
+                    reason = (
+                        f"Command '{cmd_parts[0]}' is explicitly blocked for OS security."
+                    )
+                    guardrails.log_event("COMMAND_EXECUTION", "BLOCKED", reason)
+                    return "pc_control", f"Command execution blocked: {reason}"
+        return "pc_control", tools.execute_arbitrary_command(raw_cmd)
+
+    def _handle_push_github(args):
+        supplied_token = (
+            (isinstance(args, dict) and "token" in args)
+            or (isinstance(args, list) and len(args) > 4)
+            or (isinstance(args, str) and len(args.split("|")) > 4)
+        )
+        if supplied_token:
+            if guardrails is not None:
+                guardrails.log_event(
+                    "SECURITY",
+                    "IGNORED_PARAM",
+                    "Ignored LLM-supplied token argument for push_github.",
+                )
+        repo = coerce_arg(args, "repo", 0)
+        filepath = coerce_arg(args, "filepath", 1)
+        content = coerce_arg(args, "content", 2)
+        msg = coerce_arg(args, "commit_msg", 3, "Update via FurinaOS")
+        return "push_github", tools.push_github(repo, filepath, content, msg)
+
+    specs = [
+        ToolSpec(
+            name="web_search",
+            description="Search the web for information.",
+            params_schema={"query": "..."},
+            risk="SAFE",
+            handler=lambda args: ("web_search", tools.web_search(coerce_arg(args, "query"))),
+            prompt_hint='{"query": "..."}',
+        ),
+        ToolSpec(
+            name="get_system_metrics",
+            aliases=("metrics",),
+            description="Get CPU, RAM, and disk metrics.",
+            params_schema={},
+            risk="SAFE",
+            handler=lambda args: ("pc_metrics", tools.get_system_metrics()),
+            prompt_hint="{}",
+        ),
+        ToolSpec(
+            name="weather",
+            description="Get weather for a location.",
+            params_schema={"location": f"city or empty for {default_location}"},
+            risk="SAFE",
+            handler=lambda args: (
+                "weather",
+                tools.get_weather(coerce_arg(args, "location") or default_location),
+            ),
+            prompt_hint=f'{{"location": "city or empty for {default_location}"}}',
+        ),
+        ToolSpec(
+            name="read_file",
+            description="Read a file from disk.",
+            params_schema={"filepath": "..."},
+            risk="SENSITIVE",
+            handler=lambda args: ("read_file", tools.read_file(coerce_arg(args, "filepath"))),
+            prompt_hint='{"filepath": "..."}',
+        ),
+        ToolSpec(
+            name="write_file",
+            description="Write content to a file.",
+            params_schema={"filepath": "...", "content": "..."},
+            risk="WRITE",
+            handler=_handle_write_file,
+            prompt_hint='{"filepath": "...", "content": "..."}',
+        ),
+        ToolSpec(
+            name="execute",
+            description="Execute an OS command.",
+            params_schema={"command": "..."},
+            risk="DESTRUCTIVE",
+            handler=_handle_execute,
+            prompt_hint='{"command": "..."}',
+        ),
+        ToolSpec(
+            name="open_url",
+            description="Open a URL in the default browser.",
+            params_schema={"url": "https://..."},
+            risk="WRITE",
+            handler=lambda args: ("browser", tools.open_url(coerce_arg(args, "url"))),
+            prompt_hint='{"url": "https://..."}',
+        ),
+        ToolSpec(
+            name="clipboard_read",
+            description="Read text from the system clipboard.",
+            params_schema={},
+            risk="SENSITIVE",
+            handler=lambda args: ("clipboard", tools.clipboard_read()),
+            prompt_hint="{}",
+        ),
+        ToolSpec(
+            name="clipboard_write",
+            description="Write text to the system clipboard.",
+            params_schema={"text": "..."},
+            risk="WRITE",
+            handler=lambda args: ("clipboard", tools.clipboard_write(coerce_arg(args, "text"))),
+            prompt_hint='{"text": "..."}',
+        ),
+        ToolSpec(
+            name="remember",
+            description="Store a long-term memory fact.",
+            params_schema={"fact": "...", "category": "preference|project|personal"},
+            risk="WRITE",
+            handler=lambda args: (
+                "memory",
+                tools.remember(coerce_arg(args, "fact", 0), coerce_arg(args, "category", 1, "general")),
+            ),
+            prompt_hint='{"fact": "...", "category": "preference|project|personal"}',
+        ),
+        ToolSpec(
+            name="recall",
+            description="Recall long-term memories.",
+            params_schema={"query": "..."},
+            risk="SAFE",
+            handler=lambda args: ("memory", tools.recall(coerce_arg(args, "query"))),
+            prompt_hint='{"query": "..."}',
+        ),
+        ToolSpec(
+            name="set_reminder",
+            description="Schedule a reminder.",
+            params_schema={"message": "...", "delay_minutes": 5},
+            risk="WRITE",
+            handler=lambda args: (
+                "reminder",
+                tools.set_reminder(
+                    coerce_arg(args, "message", 0),
+                    coerce_arg(args, "delay_minutes", 1, "5"),
+                ),
+            ),
+            prompt_hint='{"message": "...", "delay_minutes": 5}',
+        ),
+        ToolSpec(
+            name="list_reminders",
+            description="List pending reminders.",
+            params_schema={},
+            risk="SAFE",
+            handler=lambda args: ("reminder", tools.list_reminders()),
+            prompt_hint="{}",
+        ),
+        ToolSpec(
+            name="cancel_reminder",
+            description="Cancel a reminder by ID.",
+            params_schema={"reminder_id": "..."},
+            risk="WRITE",
+            handler=lambda args: ("reminder", tools.cancel_reminder(coerce_arg(args, "reminder_id"))),
+            prompt_hint='{"reminder_id": "..."}',
+        ),
+        ToolSpec(
+            name="media_control",
+            aliases=("media",),
+            description="Control system media playback.",
+            params_schema={"action": "playpause|next|prev|mute|up|down"},
+            risk="WRITE",
+            handler=lambda args: ("media", tools.media_control(coerce_arg(args, "action"))),
+            prompt_hint='{"action": "playpause|next|prev|mute|up|down"}',
+        ),
+        ToolSpec(
+            name="take_screenshot",
+            aliases=("screenshot",),
+            description="Capture a screenshot.",
+            params_schema={},
+            risk="SENSITIVE",
+            handler=lambda args: ("screenshot", tools.take_screenshot()),
+            prompt_hint="{}",
+        ),
+        ToolSpec(
+            name="network_scan",
+            aliases=("network",),
+            description="Inspect local network interfaces.",
+            params_schema={},
+            risk="SENSITIVE",
+            handler=lambda args: ("network", tools.network_scan()),
+            prompt_hint="{}",
+        ),
+        ToolSpec(
+            name="manage_processes",
+            aliases=("process",),
+            description="List or kill OS processes.",
+            params_schema={"action": "list|kill", "name": "..."},
+            risk="DESTRUCTIVE",
+            handler=lambda args: (
+                "process",
+                tools.manage_processes(
+                    coerce_arg(args, "action", 0, "list"),
+                    coerce_arg(args, "name", 1, ""),
+                ),
+            ),
+            prompt_hint='{"action": "list|kill", "name": "..."}',
+        ),
+        ToolSpec(
+            name="system_power",
+            aliases=("power",),
+            description="Lock, sleep, or restart the system.",
+            params_schema={"action": "lock|sleep|restart"},
+            risk="DESTRUCTIVE",
+            handler=lambda args: ("power", tools.system_power(coerce_arg(args, "action"))),
+            prompt_hint='{"action": "lock|sleep|restart"}',
+        ),
+        ToolSpec(
+            name="create_folder",
+            description="Create a folder on disk.",
+            params_schema={"path": "..."},
+            risk="WRITE",
+            handler=lambda args: ("os", tools.create_folder(coerce_arg(args, "path"))),
+            prompt_hint='{"path": "..."}',
+        ),
+        ToolSpec(
+            name="delete_item",
+            description="Move a file or folder to trash.",
+            params_schema={"path": "..."},
+            risk="DESTRUCTIVE",
+            handler=lambda args: ("os", tools.delete_item(coerce_arg(args, "path"))),
+            prompt_hint='{"path": "..."}',
+        ),
+        ToolSpec(
+            name="spotify_play",
+            aliases=("spotify",),
+            description="Play a track or query on Spotify.",
+            params_schema={"query": "..."},
+            risk="WRITE",
+            handler=lambda args: ("spotify", tools.spotify_play(coerce_arg(args, "query"))),
+            prompt_hint='{"query": "..."}',
+        ),
+        ToolSpec(
+            name="post_linkedin",
+            aliases=("linkedin",),
+            description="Open LinkedIn share draft.",
+            params_schema={"content": "..."},
+            risk="WRITE",
+            handler=lambda args: ("linkedin", tools.post_linkedin(coerce_arg(args, "content"))),
+            prompt_hint='{"content": "..."}',
+        ),
+        ToolSpec(
+            name="watch_youtube",
+            aliases=("youtube",),
+            description="Watch or summarize a YouTube video.",
+            params_schema={"url": "..."},
+            risk="SAFE",
+            handler=lambda args: ("youtube", tools.watch_youtube(coerce_arg(args, "url"))),
+            prompt_hint='{"url": "..."}',
+        ),
+        ToolSpec(
+            name="push_github",
+            description="Push a file to a GitHub repository.",
+            params_schema={
+                "repo": "user/repo",
+                "filepath": "...",
+                "content": "...",
+                "commit_msg": "...",
+            },
+            risk="DESTRUCTIVE",
+            handler=_handle_push_github,
+            prompt_hint='{"repo": "user/repo", "filepath": "...", "content": "...", "commit_msg": "..."}',
+        ),
+    ]
+
+    for spec in specs:
+        registry.register(spec)
+
+    return registry

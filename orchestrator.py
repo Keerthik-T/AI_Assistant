@@ -1,57 +1,172 @@
 import json
+import logging
 import os
 import re
 import threading
+import time
 from collections import deque
 from datetime import datetime
 
-from config_loader import load_config
+from config_loader import get_config
+from conversation_store import ConversationStore
 from guardrails import SecurityGuardrails
+from knowledge_indexer import KnowledgeIndexer
 from llm_engine import LLMEngine
+from llm_provider import LLMError
 from memory_manager import MemoryManager
+from paths import knowledge_dir
+from persona import PersonaManager, PersonaPack, load_user_profile
+from policy import PermissionPolicy
+from prompt_builder import (
+    build_messages,
+    build_system_prompt,
+    parse_decision,
+    wrap_tool_result,
+)
 from reminder_manager import ReminderManager
-from tools import AgentTools
-from tts_engine import TTSEngine
+from tools import AgentTools, build_tool_registry
+from tts_engine import TTSEngine, TTSUnavailable
 
 
 class FurinaOrchestrator:
-    def __init__(self, tts_model_ready=False, confirm_callback=None):
-        self.cfg = load_config()
+    def __init__(self, tts_model_ready=False, confirm_callback=None, cfg=None):
+        self.cfg = cfg or get_config()
         self.max_agent_steps = int(self.cfg["llm"].get("max_agent_steps", 5))
         self.default_location = self.cfg["assistant"].get(
             "location", "Salem, Tamil Nadu"
         )
-        self.tts_voice = self.cfg["tts"].get("voice", "af_heart:0.65,bf_emma:0.35")
-        self.tts_speed = float(self.cfg["tts"].get("speed", 1.08))
+        self.persona_manager = PersonaManager()
+        self.persona = self.persona_manager.load_active()
+        self.tts_voice = self.persona.voice.get(
+            "blend", self.cfg["tts"].get("voice", "af_heart:0.65,bf_emma:0.35")
+        )
+        self.tts_speed = float(
+            self.persona.voice.get("speed", self.cfg["tts"].get("speed", 1.08))
+        )
 
-        self.memory = MemoryManager(
-            db_path=self.cfg["paths"].get("memory_db", "memory_db")
-        )
-        self.reminders = ReminderManager(
-            reminders_file=self.cfg["paths"].get(
-                "reminders_file", "memory_db/reminders.json"
-            )
-        )
+        self.memory = MemoryManager(cfg=self.cfg)
+        self.reminders = ReminderManager(cfg=self.cfg)
         self.guardrails = SecurityGuardrails(confirm_callback=confirm_callback)
         self.tools = AgentTools(
             confirm_callback=confirm_callback,
             memory_manager=self.memory,
             reminder_manager=self.reminders,
         )
-        self.llm = LLMEngine()
-        self.tts = TTSEngine()
-        self.audio_output_path = os.path.join("static", "response.wav")
+        allowed_dirs = self.cfg.get("paths", {}).get("allowed_dirs", [])
+        self.policy = PermissionPolicy(
+            allowed_dirs=allowed_dirs,
+            confirm_callback=confirm_callback,
+        )
+        self.tool_registry = build_tool_registry(
+            self.tools,
+            guardrails=self.guardrails,
+            default_location=self.default_location,
+            policy=self.policy,
+        )
+        self.llm = LLMEngine(cfg=self.cfg)
+        self.tts_error: str | None = None
+        try:
+            self.tts = TTSEngine(cfg=self.cfg)
+        except TTSUnavailable as e:
+            self.tts_error = str(e)
+            logging.getLogger("furinaos").warning("voice unavailable: %s", e)
+            print(f"[AUDIO] voice unavailable: {e}")
+            self.tts = None
         self.is_sleeping = False
+        self.last_user_activity_ts = 0.0
         self.pipeline_lock = threading.Lock()
-        self.chat_history = deque(maxlen=6)
+        retain_days = int(self.cfg.get("history", {}).get("retain_days", 0))
+        self.conversation_store = ConversationStore(retain_days=retain_days)
+        self.chat_history = deque(
+            self.conversation_store.load_recent_user_turns(limit=6),
+            maxlen=6,
+        )
 
     def set_confirm_callback(self, callback):
         self.guardrails.set_confirm_callback(callback)
         self.tools.set_confirm_callback(callback)
+        if hasattr(self, "policy") and self.policy is not None:
+            self.policy.confirm_callback = callback
+
+    def clear_conversation_history(self) -> int:
+        self.chat_history.clear()
+        if hasattr(self, "conversation_store") and self.conversation_store is not None:
+            return self.conversation_store.clear()
+        return 0
+
+    def announce_reminder(
+        self, message: str, on_speak_callback=None, on_audio_level=None
+    ) -> dict:
+        """Announce a due reminder via fixed persona template with no tool access."""
+        with self.pipeline_lock:
+            persona = self._active_persona()
+            template = persona.canned_lines.get(
+                "reminder_due", "Reminder due: {message}"
+            )
+            text = template.format(message=message)
+            self.guardrails.log_event(
+                "REMINDER", "DUE", f"Announcing reminder (len={len(message)})"
+            )
+            if hasattr(self, "conversation_store") and self.conversation_store is not None:
+                self.conversation_store.append_turn(
+                    user_text=f"[REMINDER] {message}",
+                    assistant_text=text,
+                    origin="reminder",
+                    model=getattr(self.llm, "current_model", ""),
+                    persona=persona.id,
+                )
+            print(f"\n\033[96m🎭 {persona.display_name}: {text}\033[0m\n")
+            if on_speak_callback:
+                on_speak_callback()
+            voice_status = self._synthesize_clean(
+                text, speed=self.tts_speed, on_audio_level=on_audio_level
+            )
+            return {
+                "route": "reminder",
+                "text": text,
+                "voice_status": voice_status,
+                "logs": self.guardrails.security_logs,
+                "risk_score": 0,
+            }
+
+    def set_persona(self, persona_id: str) -> PersonaPack:
+        pack = self.persona_manager.set_persona(persona_id)
+        self.persona = pack
+        self.tts_voice = pack.voice.get("blend", self.tts_voice)
+        self.tts_speed = float(pack.voice.get("speed", self.tts_speed))
+        return pack
+
+    def reindex_knowledge(self) -> dict[str, int]:
+        """Incrementally sync knowledge_dir into ChromaDB."""
+        if not hasattr(self, "memory") or self.memory is None:
+            return {"added": 0, "updated": 0, "deleted": 0, "unchanged": 0}
+        indexer = KnowledgeIndexer(
+            collection=self.memory.kb_collection,
+            kb_dir=knowledge_dir(getattr(self, "cfg", None) or get_config()),
+        )
+        return indexer.sync()
+
+    def shutdown(self) -> None:
+        """Stop TTS, reminders, and close conversation store."""
+        try:
+            self.stop_speaking()
+        except Exception:
+            pass
+        if hasattr(self, "reminders") and self.reminders is not None:
+            try:
+                self.reminders.stop_scheduler()
+            except Exception:
+                pass
+        if hasattr(self, "conversation_store") and self.conversation_store is not None:
+            try:
+                self.conversation_store.close()
+            except Exception:
+                pass
 
     def stop_speaking(self):
         """Interrupts active TTS playback."""
-        self.tts.stop()
+        if self.tts is not None:
+            self.tts.stop()
 
     def _get_time_context(self) -> str:
         now = datetime.now()
@@ -102,6 +217,12 @@ class FurinaOrchestrator:
 
         # Split while keeping sentence-ending punctuation
         raw_parts = re.split(r"(?<=[.!?])\s+", raw_text.strip())
+        persona_obj = getattr(self, "persona", None)
+        cue_map = (persona_obj.voice.get("cue_map", {}) if persona_obj else {}) or {}
+        excited_cfg = cue_map.get("excited", {})
+        gentle_cfg = cue_map.get("gentle", {})
+        question_mult = float(cue_map.get("question_speed_mult", 1.02))
+
         segments = []
         for part in raw_parts:
             part_lower = part.lower()
@@ -112,19 +233,18 @@ class FurinaOrchestrator:
             speed = base_speed
             voice = self.tts_voice
 
-            if any(
-                cue in part_lower
-                for cue in ("*gasp", "*laugh", "*cheer", "*sparkl", "*wink", "*clap")
-            ) or cleaned.endswith("!"):
-                speed = round(base_speed * 1.07, 3)
-                voice = "af_heart:0.75,bf_emma:0.25"
-            elif any(
-                cue in part_lower for cue in ("*sigh", "*yawn", "*whisper", "*murmur")
+            excited_cues = excited_cfg.get("cues", ())
+            gentle_cues = gentle_cfg.get("cues", ())
+            if (excited_cues and any(cue in part_lower for cue in excited_cues)) or (
+                excited_cfg and cleaned.endswith("!")
             ):
-                speed = round(base_speed * 0.93, 3)
-                voice = "bf_emma:0.65,af_bella:0.35"
+                speed = round(base_speed * float(excited_cfg.get("speed_mult", 1.07)), 3)
+                voice = excited_cfg.get("voice", voice)
+            elif gentle_cues and any(cue in part_lower for cue in gentle_cues):
+                speed = round(base_speed * float(gentle_cfg.get("speed_mult", 0.93)), 3)
+                voice = gentle_cfg.get("voice", voice)
             elif cleaned.endswith("?"):
-                speed = round(base_speed * 1.02, 3)
+                speed = round(base_speed * question_mult, 3)
 
             segments.append((cleaned, voice, speed))
 
@@ -136,10 +256,16 @@ class FurinaOrchestrator:
 
     def _synthesize_clean(
         self, text: str, speed: float = None, on_audio_level=None
-    ) -> bool:
+    ) -> str:
         """
         Builds expressive vocal segments and streams them via Kokoro TTS.
+        Returns "ok" or "voice unavailable: <reason>".
         """
+        if self.tts is None:
+            reason = getattr(self, "tts_error", None) or "TTS engine not initialized"
+            msg = f"voice unavailable: {reason}"
+            self.guardrails.log_event("TTS_ENGINE", "UNAVAILABLE", msg)
+            return msg
         base_speed = speed if speed is not None else self.tts_speed
         segments = self._build_expressive_segments(text, base_speed)
         spoken_preview = " ".join(seg[0] for seg in segments)
@@ -149,235 +275,75 @@ class FurinaOrchestrator:
             "SYNTHESIS_START",
             f"Synthesizing clean vocal response: '{spoken_preview}' using voice: {self.tts_voice}",
         )
-        return self.tts.speak_segments(segments, on_audio_level=on_audio_level)
+        try:
+            ok = self.tts.speak_segments(segments, on_audio_level=on_audio_level)
+        except Exception as e:
+            msg = f"voice unavailable: {e}"
+            self.guardrails.log_event("TTS_ENGINE", "ERROR", msg)
+            print(f"[AUDIO] {msg}")
+            return msg
+        if not ok:
+            msg = "voice unavailable: synthesis returned no audio"
+            self.guardrails.log_event("TTS_ENGINE", "UNAVAILABLE", msg)
+            return msg
+        return "ok"
 
-    def _parse_agent_decision(self, raw_text: str) -> dict:
-        """
-        Parses either JSON (preferred) or legacy XML <TOOL>/<ANSWER> tags
-        from the LLM output.
-        """
-        text = raw_text.strip()
-
-        fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-        candidate = fenced.group(1) if fenced else text
-
-        json_match = re.search(r"\{.*\}", candidate, re.DOTALL)
-        if json_match:
-            try:
-                parsed = json.loads(json_match.group(0))
-                if isinstance(parsed, dict):
-                    if "tool" in parsed:
-                        return {
-                            "type": "tool",
-                            "tool": str(parsed["tool"]).strip().lower(),
-                            "args": parsed.get("args", {}),
-                        }
-                    if "answer" in parsed:
-                        return {"type": "answer", "text": str(parsed["answer"]).strip()}
-            except json.JSONDecodeError:
-                pass
-
-        tool_match = re.search(
-            r"<TOOL:\s*(.*?)\s*>(.*?)</TOOL>", text, re.DOTALL | re.IGNORECASE
-        )
-        if tool_match:
-            return {
-                "type": "tool",
-                "tool": tool_match.group(1).strip().lower(),
-                "args": tool_match.group(2).strip(),
-            }
-
-        answer_match = re.search(
-            r"<ANSWER>\s*(.*?)\s*</ANSWER>", text, re.DOTALL | re.IGNORECASE
-        )
-        if answer_match:
-            return {"type": "answer", "text": answer_match.group(1).strip()}
-
-        return {"type": "raw", "text": text}
-
-    def _coerce_arg(self, args, key: str, index: int = 0, default: str = "") -> str:
-        if isinstance(args, dict):
-            if key in args:
-                return str(args[key])
-            if index == 0 and len(args) == 1:
-                return str(next(iter(args.values())))
-            return default
-        if isinstance(args, list):
-            return str(args[index]) if index < len(args) else default
-        if isinstance(args, str):
-            parts = [p.strip() for p in args.split("|")]
-            return parts[index] if index < len(parts) else default
-        return default
-
-    def _dispatch_tool(self, tool_name: str, args) -> tuple[str, str]:
-        if tool_name == "web_search":
-            return "web_search", self.tools.web_search(self._coerce_arg(args, "query"))
-        if tool_name in ("metrics", "get_system_metrics"):
-            return "pc_metrics", self.tools.get_system_metrics()
-        if tool_name == "weather":
-            loc = self._coerce_arg(args, "location") or self.default_location
-            return "weather", self.tools.get_weather(loc)
-        if tool_name == "read_file":
-            return "read_file", self.tools.read_file(self._coerce_arg(args, "filepath"))
-        if tool_name == "write_file":
-            filepath = self._coerce_arg(args, "filepath", 0)
-            content = self._coerce_arg(args, "content", 1)
-            if not filepath:
-                return "write_file", "Error: missing filepath for write_file."
-            return "write_file", self.tools.write_file(filepath, content)
-        if tool_name == "push_github":
-            repo = self._coerce_arg(args, "repo", 0)
-            filepath = self._coerce_arg(args, "filepath", 1)
-            content = self._coerce_arg(args, "content", 2)
-            msg = self._coerce_arg(args, "commit_msg", 3, "Update via FurinaOS")
-            token = self._coerce_arg(args, "token", 4)
-            return "push_github", self.tools.push_github(
-                repo, filepath, content, msg, token
+    def _get_tool_registry(self):
+        if not hasattr(self, "policy") or self.policy is None:
+            allowed_dirs = getattr(self, "cfg", {}).get("paths", {}).get("allowed_dirs", [])
+            self.policy = PermissionPolicy(allowed_dirs=allowed_dirs)
+        if not hasattr(self, "tool_registry") or self.tool_registry is None:
+            self.tool_registry = build_tool_registry(
+                self.tools,
+                guardrails=self.guardrails,
+                default_location=getattr(self, "default_location", "UTC"),
+                policy=self.policy,
             )
-        if tool_name in ("media", "media_control"):
-            return "media", self.tools.media_control(self._coerce_arg(args, "action"))
-        if tool_name in ("screenshot", "take_screenshot"):
-            return "screenshot", self.tools.take_screenshot()
-        if tool_name in ("network", "network_scan"):
-            return "network", self.tools.network_scan()
-        if tool_name in ("process", "manage_processes"):
-            action = self._coerce_arg(args, "action", 0, "list")
-            name = self._coerce_arg(args, "name", 1, "")
-            return "process", self.tools.manage_processes(action, name)
-        if tool_name in ("power", "system_power"):
-            return "power", self.tools.system_power(self._coerce_arg(args, "action"))
-        if tool_name == "create_folder":
-            return "os", self.tools.create_folder(self._coerce_arg(args, "path"))
-        if tool_name == "delete_item":
-            return "os", self.tools.delete_item(self._coerce_arg(args, "path"))
-        if tool_name in ("spotify", "spotify_play"):
-            return "spotify", self.tools.spotify_play(self._coerce_arg(args, "query"))
-        if tool_name in ("linkedin", "post_linkedin"):
-            return "linkedin", self.tools.post_linkedin(
-                self._coerce_arg(args, "content")
-            )
-        if tool_name in ("youtube", "watch_youtube"):
-            return "youtube", self.tools.watch_youtube(self._coerce_arg(args, "url"))
-        if tool_name == "clipboard_read":
-            return "clipboard", self.tools.clipboard_read()
-        if tool_name == "clipboard_write":
-            return "clipboard", self.tools.clipboard_write(
-                self._coerce_arg(args, "text")
-            )
-        if tool_name == "open_url":
-            return "browser", self.tools.open_url(self._coerce_arg(args, "url"))
-        if tool_name == "remember":
-            fact = self._coerce_arg(args, "fact", 0)
-            cat = self._coerce_arg(args, "category", 1, "general")
-            return "memory", self.tools.remember(fact, cat)
-        if tool_name == "recall":
-            return "memory", self.tools.recall(self._coerce_arg(args, "query"))
-        if tool_name == "set_reminder":
-            msg = self._coerce_arg(args, "message", 0)
-            mins = self._coerce_arg(args, "delay_minutes", 1, "5")
-            return "reminder", self.tools.set_reminder(msg, mins)
-        if tool_name == "list_reminders":
-            return "reminder", self.tools.list_reminders()
-        if tool_name == "cancel_reminder":
-            return "reminder", self.tools.cancel_reminder(
-                self._coerce_arg(args, "reminder_id")
-            )
-        if tool_name == "execute":
-            raw_cmd = self._coerce_arg(args, "command")
-            cmd_parts = raw_cmd.split(" ")
-            cmd_name = cmd_parts[0]
-            cmd_args = cmd_parts[1:] if len(cmd_parts) > 1 else None
-            cmd_validation = self.guardrails.process_command(cmd_name, cmd_args)
-            if cmd_validation["is_allowed"]:
-                executable = cmd_validation["executable"]
-                safe_args = cmd_validation.get("args", [])
-                reconstructed = (
-                    f"{executable} {' '.join(safe_args) if safe_args else ''}".strip()
-                )
-                return "pc_control", self.tools.execute_arbitrary_command(reconstructed)
-            return (
-                "pc_control",
-                f"Command execution blocked: {cmd_validation['reason']}",
-            )
+        return self.tool_registry
 
-        return "chat", f"Error: Unknown tool '{tool_name}'."
+    def _dispatch_tool(
+        self, tool_name: str, args, origin: str = "user"
+    ) -> tuple[str, str]:
+        return self._get_tool_registry().dispatch(tool_name, args, origin=origin)
 
-    def _build_agent_prompt(
-        self, user_prompt: str, memory_context: str, scratchpad: list
-    ) -> str:
-        history_block = (
-            "\n".join(scratchpad)
-            if scratchpad
-            else "(No tools executed yet for this request.)"
-        )
-        recent_chat = (
-            "\n".join(f"User: {u}\nFurina: {a}" for u, a in self.chat_history)
-            if self.chat_history
-            else "(Start of conversation.)"
-        )
-        mem_block = f"\n{memory_context}\n" if memory_context else ""
-        time_ctx = self._get_time_context()
+    def _active_persona(self) -> PersonaPack:
+        if hasattr(self, "persona") and self.persona is not None:
+            return self.persona
+        self.persona_manager = PersonaManager()
+        self.persona = self.persona_manager.load_active()
+        return self.persona
 
-        return f"""You are Furina de Fontaine — expressive, witty, affectionate, dramatic, and hyper-competent like J.A.R.V.I.S.
-Speak naturally like a real companion: punchy, charismatic, warm, and alive (use ! and ? naturally, plus brief cues like *gasps* or *laughs* when fitting, without rambling).
-{time_ctx}
-{mem_block}
-Recent Conversation:
-{recent_chat}
-
-Available tools:
-- web_search: {{"query": "..."}}
-- get_system_metrics: {{}}
-- weather: {{"location": "city or empty for {self.default_location}"}}
-- read_file: {{"filepath": "..."}}
-- write_file: {{"filepath": "...", "content": "..."}}
-- execute: {{"command": "..."}}
-- open_url: {{"url": "https://..."}}
-- clipboard_read: {{}}
-- clipboard_write: {{"text": "..."}}
-- remember: {{"fact": "...", "category": "preference|project|personal"}}
-- recall: {{"query": "..."}}
-- set_reminder: {{"message": "...", "delay_minutes": 5}}
-- list_reminders: {{}}
-- cancel_reminder: {{"reminder_id": "..."}}
-- media_control: {{"action": "playpause|next|prev|mute|up|down"}}
-- take_screenshot: {{}}
-- network_scan: {{}}
-- manage_processes: {{"action": "list|kill", "name": "..."}}
-- system_power: {{"action": "lock|sleep|restart"}}
-- create_folder: {{"path": "..."}}
-- delete_item: {{"path": "..."}}
-- spotify_play: {{"query": "..."}}
-- post_linkedin: {{"content": "..."}}
-- watch_youtube: {{"url": "..."}}
-- push_github: {{"repo": "user/repo", "filepath": "...", "content": "...", "commit_msg": "...", "token": "..."}}
-
-Respond ONLY with valid JSON in one of these two formats:
-1) To call a tool:
-{{"tool": "tool_name", "args": {{"param": "value"}}}}
-2) When you have enough information to answer:
-{{"answer": "Your concise, lively, theatrical 1-3 sentence spoken response (use ! and ? naturally for expressive speech)"}}
-
-Previous steps in this turn:
-{history_block}
-
-User Query: {user_prompt}
-"""
+    @staticmethod
+    def _compile_phrase_regex(phrases: list[str], fallback: list[str]) -> str:
+        items = [p.strip() for p in (phrases or fallback) if p and p.strip()]
+        if not items:
+            items = fallback
+        parts = [
+            r"\b" + r"[,\s]+".join(re.escape(w) for w in p.lower().split()) + r"\b"
+            for p in items
+        ]
+        return "(" + "|".join(parts) + ")"
 
     def route_and_execute(
         self,
         prompt: str,
         on_speak_callback=None,
         on_audio_level=None,
+        origin: str = "user",
     ) -> dict:
         with self.pipeline_lock:
+            if origin == "user":
+                self.last_user_activity_ts = time.time()
             self.guardrails.security_logs = []
             self.guardrails.log_event(
-                "PIPELINE", "START", f"Processing user query: '{prompt}'"
+                "PIPELINE", "START", f"Processing user query (len={len(prompt)})"
             )
 
+            persona = self._active_persona()
             prompt_lower = prompt.lower().strip()
-            wake_pattern = r"\b(hello[,\s]*(archon|arkon)?|hey[,\s]*(furina|farina|forina|verena|marina|arena)?|wake[,\s]*up)\b"
+            wake_pattern = self._compile_phrase_regex(
+                persona.wake_phrases, ["hey furina", "wake up"]
+            )
             wake_match = re.search(wake_pattern, prompt_lower)
 
             if self.is_sleeping:
@@ -396,37 +362,64 @@ User Query: {user_prompt}
                     self.guardrails.log_event(
                         "PIPELINE",
                         "BLOCKED",
-                        "Input ignored. Furina is currently sleeping.",
+                        "Input ignored. Assistant is currently sleeping.",
                     )
-                    canned_response = "*mumbles sleepily* Zzz... Address me as hey furina to wake me..."
+                    canned_response = self._active_persona().canned_lines.get(
+                        "wake", "Currently sleeping."
+                    )
                     if on_speak_callback:
                         on_speak_callback()
-                    self._synthesize_clean(
+                    voice_status = self._synthesize_clean(
                         canned_response, on_audio_level=on_audio_level
                     )
                     return {
                         "route": "sleeping",
                         "text": canned_response,
-                        "audio_path": "/" + self.audio_output_path.replace("\\", "/"),
+                        "voice_status": voice_status,
                         "logs": self.guardrails.security_logs,
                         "risk_score": 0,
                     }
             else:
-                sleep_pattern = (
-                    r"\b(go[,\s]*to[,\s]*sleep|sleep[,\s]*now|good[,\s]*night)\b"
+                sleep_pattern = self._compile_phrase_regex(
+                    persona.sleep_phrases, ["go to sleep", "sleep now", "good night"]
                 )
                 if re.search(sleep_pattern, prompt_lower):
                     self.is_sleeping = True
-                    canned_response = "*yawns elegantly* Good night, my dear! I shall rest my eyes... Zzz..."
+                    canned_response = self._active_persona().canned_lines.get(
+                        "sleep", "Going to sleep."
+                    )
                     if on_speak_callback:
                         on_speak_callback()
-                    self._synthesize_clean(
+                    voice_status = self._synthesize_clean(
                         canned_response, on_audio_level=on_audio_level
                     )
                     return {
                         "route": "sleeping",
                         "text": canned_response,
-                        "audio_path": "/" + self.audio_output_path.replace("\\", "/"),
+                        "voice_status": voice_status,
+                        "logs": self.guardrails.security_logs,
+                        "risk_score": 0,
+                    }
+
+            # Exact-name user text command for model switching (never callable by LLM)
+            if origin == "user":
+                switch_match = re.match(
+                    r"^switch\s+model\s+to\s+(.+)$", prompt.strip(), flags=re.IGNORECASE
+                )
+                if switch_match:
+                    target_model = switch_match.group(1).strip()
+                    try:
+                        switched = self.llm.set_model(target_model)
+                        msg = f"Switched active model to '{switched}'."
+                        route = "model_switch"
+                    except Exception as e:
+                        msg = f"Failed to switch model: {e}"
+                        route = "error"
+                    display = self._active_persona().display_name
+                    print(f"\n\033[96m🎭 {display}: {msg}\033[0m\n")
+                    return {
+                        "route": route,
+                        "text": msg,
                         "logs": self.guardrails.security_logs,
                         "risk_score": 0,
                     }
@@ -437,14 +430,16 @@ User Query: {user_prompt}
             risk_score = input_result["risk_score"]
 
             if input_result["is_blocked"]:
-                canned_response = "*gasps dramatically* Access denied! You cannot bypass my grand tribunal!"
+                canned_response = self._active_persona().canned_lines.get(
+                    "blocked", "Access denied."
+                )
                 if on_speak_callback:
                     on_speak_callback()
-                self._synthesize_clean(canned_response, on_audio_level=on_audio_level)
+                voice_status = self._synthesize_clean(canned_response, on_audio_level=on_audio_level)
                 return {
                     "route": "blocked",
                     "text": canned_response,
-                    "audio_path": "/" + self.audio_output_path.replace("\\", "/"),
+                    "voice_status": voice_status,
                     "logs": self.guardrails.security_logs,
                     "risk_score": risk_score,
                 }
@@ -458,70 +453,187 @@ User Query: {user_prompt}
 
             # 3. Multi-Step ReAct Agent Loop
             route = "chat"
-            scratchpad = []
+            tool_messages = []
             final_response = ""
+            registry = self._get_tool_registry()
+            use_native = (
+                hasattr(self.llm, "resolve_tool_mode")
+                and self.llm.resolve_tool_mode() == "native"
+            )
+            ollama_tools = registry.to_ollama_tools() if use_native else None
+            persona = self._active_persona()
+            persona_block = persona.system_prompt
+            if persona.style_rules:
+                persona_block += "\nStyle rules:\n" + "\n".join(
+                    f"- {r}" for r in persona.style_rules
+                )
+            system_prompt = build_system_prompt(
+                persona_prompt=persona_block,
+                user_profile=load_user_profile(),
+                tool_menu=registry.prompt_menu(),
+                time_context=self._get_time_context(),
+                use_native_tools=use_native,
+            )
+            self.guardrails.output_guard.set_system_prompt(system_prompt)
 
-            if self.llm.jarvis is None:
-                final_response = self.llm.simulate_response(processed_prompt)
-            else:
+            try:
                 for step in range(self.max_agent_steps):
-                    agent_prompt = self._build_agent_prompt(
-                        processed_prompt, memory_context, scratchpad
+                    messages = build_messages(
+                        system_prompt=system_prompt,
+                        history=list(self.chat_history),
+                        user_prompt=processed_prompt,
+                        memory_context=memory_context,
+                        tool_messages=tool_messages,
                     )
-                    raw_decision = self.llm.jarvis.ask(agent_prompt, context=False)
-                    decision = self._parse_agent_decision(raw_decision)
+                    result = self.llm.chat(messages, tools=ollama_tools)
+                    decision = parse_decision(result)
 
-                    if decision["type"] == "tool":
-                        tool_name = decision["tool"]
-                        tool_args = decision["args"]
+                    if decision.kind == "malformed":
+                        self.guardrails.log_event(
+                            "AGENT_LOOP",
+                            "MALFORMED",
+                            f"Step {step + 1}: malformed model output; retrying once.",
+                        )
+                        retry_messages = messages + [
+                            {"role": "assistant", "content": result.text},
+                            {
+                                "role": "user",
+                                "content": 'Your previous response was invalid. Respond ONLY with {"tool": "name", "args": {...}} or {"answer": "..."}.',
+                            },
+                        ]
+                        result = self.llm.chat(retry_messages, tools=ollama_tools)
+                        decision = parse_decision(result)
+                        if decision.kind == "malformed":
+                            self.guardrails.log_event(
+                                "AGENT_LOOP",
+                                "MALFORMED_FALLBACK",
+                                "Corrective retry still malformed; treating as plain answer.",
+                            )
+                            output_result = self.guardrails.process_output(result.text)
+                            final_response = output_result["processed_response"]
+                            break
+
+                    if decision.kind == "tool":
+                        tool_name = decision.tool
+                        tool_args = decision.args
+                        if isinstance(tool_args, dict):
+                            arg_count = len(tool_args)
+                            arg_lengths = {
+                                k: len(str(v)) for k, v in tool_args.items()
+                            }
+                        elif isinstance(tool_args, (list, tuple)):
+                            arg_count = len(tool_args)
+                            arg_lengths = [len(str(v)) for v in tool_args]
+                        elif tool_args in (None, ""):
+                            arg_count = 0
+                            arg_lengths = []
+                        else:
+                            arg_count = 1
+                            arg_lengths = [len(str(tool_args))]
                         self.guardrails.log_event(
                             "AGENT_LOOP",
                             "TOOL_CALL",
-                            f"Step {step + 1}: {tool_name}({tool_args})",
+                            f"Step {step + 1}: {tool_name} (arg_count={arg_count}, arg_lengths={arg_lengths})",
                         )
-                        route, tool_output = self._dispatch_tool(tool_name, tool_args)
+                        sec_logger = logging.getLogger("furinaos")
+                        if sec_logger.isEnabledFor(logging.DEBUG):
+                            redacted_args = self.guardrails.pii_redactor.redact(
+                                repr(tool_args)
+                            )["text"]
+                            sec_logger.debug(
+                                "Step %s tool=%s redacted_args=%s",
+                                step + 1,
+                                tool_name,
+                                redacted_args,
+                            )
+                        route, tool_output = self._dispatch_tool(
+                            tool_name, tool_args, origin=origin
+                        )
                         truncated_obs = (
                             tool_output[:2000] + "... [TRUNCATED]"
                             if len(tool_output) > 2000
                             else tool_output
                         )
-                        scratchpad.append(
-                            f"Action {step + 1}: {tool_name}({tool_args})\nObservation {step + 1}: {truncated_obs}"
+                        assistant_msg = {"role": "assistant", "content": result.text}
+                        if result.tool_calls:
+                            assistant_msg["tool_calls"] = [
+                                {
+                                    "function": {
+                                        "name": tool_name,
+                                        "arguments": tool_args
+                                        if isinstance(tool_args, dict)
+                                        else {"value": tool_args},
+                                    }
+                                }
+                            ]
+                        tool_messages.append(assistant_msg)
+                        tool_messages.append(
+                            {
+                                "role": "tool",
+                                "name": tool_name,
+                                "content": wrap_tool_result(tool_name, truncated_obs),
+                            }
                         )
                         continue
 
-                    if decision["type"] == "answer":
-                        raw_response = decision["text"]
-                        output_result = self.guardrails.process_output(raw_response)
+                    if decision.kind == "answer":
+                        output_result = self.guardrails.process_output(decision.text)
                         final_response = output_result["processed_response"]
                         break
 
-                    raw_response = self.llm.query(
-                        f"{memory_context}\n\n{processed_prompt}".strip()
-                    )
-                    output_result = self.guardrails.process_output(raw_response)
-                    final_response = output_result["processed_response"]
-                    break
-
                 if not final_response:
-                    summary_prompt = (
-                        f"The user asked: '{processed_prompt}'.\n"
-                        f"Here is what you observed from your tools:\n"
-                        + "\n".join(scratchpad)
-                        + "\nPresent the final answer concisely, lively, and theatrically!"
+                    summary_messages = build_messages(
+                        system_prompt=system_prompt,
+                        history=list(self.chat_history),
+                        user_prompt=processed_prompt,
+                        memory_context=memory_context,
+                        tool_messages=tool_messages
+                        + [
+                            {
+                                "role": "user",
+                                "content": "Present the final answer concisely based on the tool results above.",
+                            }
+                        ],
                     )
-                    raw_response = self.llm.query(summary_prompt)
-                    output_result = self.guardrails.process_output(raw_response)
+                    summary_res = self.llm.chat(summary_messages, tools=None)
+                    output_result = self.guardrails.process_output(summary_res.text)
                     final_response = output_result["processed_response"]
+            except LLMError as e:
+                self.guardrails.log_event("LLM", "ERROR", str(e))
+                err_msg = f"LLM error: {e}"
+                display = self._active_persona().display_name
+                print(f"\n\033[91m🎭 {display}: {err_msg}\033[0m\n")
+                if on_speak_callback:
+                    on_speak_callback()
+                voice_status = self._synthesize_clean(
+                    err_msg, speed=self.tts_speed, on_audio_level=on_audio_level
+                )
+                return {
+                    "route": "error",
+                    "text": err_msg,
+                    "voice_status": voice_status,
+                    "logs": self.guardrails.security_logs,
+                    "risk_score": risk_score,
+                }
 
-            # Save turn to short-term conversation memory
-            self.chat_history.append((processed_prompt, final_response))
+            # Save turn to short-term conversation memory (user-origin only) and persistent store
+            if origin == "user":
+                self.chat_history.append((processed_prompt, final_response))
+            if hasattr(self, "conversation_store") and self.conversation_store is not None:
+                self.conversation_store.append_turn(
+                    user_text=processed_prompt,
+                    assistant_text=final_response,
+                    origin=origin,
+                    model=getattr(self.llm, "current_model", ""),
+                    persona=self._active_persona().id,
+                )
 
-            print(f"\n\033[96m🎭 Lady Furina: {final_response}\033[0m\n")
+            display = self._active_persona().display_name
+            print(f"\n\033[96m🎭 {display}: {final_response}\033[0m\n")
 
             if on_speak_callback:
                 on_speak_callback()
-            self._synthesize_clean(
+            voice_status = self._synthesize_clean(
                 final_response,
                 speed=self.tts_speed,
                 on_audio_level=on_audio_level,
@@ -533,7 +645,7 @@ User Query: {user_prompt}
             return {
                 "route": route,
                 "text": final_response,
-                "audio_path": "/" + self.audio_output_path.replace("\\", "/"),
+                "voice_status": voice_status,
                 "logs": self.guardrails.security_logs,
                 "risk_score": risk_score,
             }

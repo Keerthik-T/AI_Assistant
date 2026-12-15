@@ -17,3 +17,9 @@ static/response.wav
 
 # Database
 memory_db/
+
+# Personal user profile & runtime settings
+profile.yaml
+settings.json
+*.db
+.pytest_cache/

@@ -5,17 +5,21 @@ import time
 import uuid
 from datetime import datetime, timedelta
 
+from config_loader import get_config
+from paths import reminders_path
+
 
 class ReminderManager:
     """
     Persistent JSON-backed reminder & timer scheduler with background notifications.
     """
 
-    def __init__(self, reminders_file: str = "memory_db/reminders.json"):
-        if not os.path.isabs(reminders_file):
-            reminders_file = os.path.join(
-                os.path.dirname(os.path.abspath(__file__)), reminders_file
-            )
+    def __init__(self, reminders_file: str | None = None, cfg: dict | None = None):
+        if reminders_file is None:
+            active_cfg = cfg or get_config()
+            reminders_file = str(reminders_path(active_cfg))
+        elif not os.path.isabs(reminders_file):
+            reminders_file = os.path.abspath(reminders_file)
         self.reminders_file = reminders_file
         os.makedirs(os.path.dirname(self.reminders_file), exist_ok=True)
         self._lock = threading.Lock()
@@ -89,37 +93,67 @@ class ReminderManager:
                 return f"Cancelled reminder [{reminder_id}]."
         return f"No reminder found with ID '{reminder_id}'."
 
-    def start_scheduler(self, on_due_callback):
+    def start_scheduler(self, on_due_callback, stop_event: threading.Event | None = None):
         """Starts the background daemon thread that triggers due reminders."""
         self._callback = on_due_callback
+        if stop_event is not None:
+            self._stop_event = stop_event
+        else:
+            self._stop_event.clear()
         if self._thread and self._thread.is_alive():
             return
-        self._stop_event.clear()
-        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread = threading.Thread(
+            target=self._loop, name="reminder-scheduler", daemon=True
+        )
         self._thread.start()
 
     def stop_scheduler(self):
         self._stop_event.set()
 
-    def _loop(self):
-        while not self._stop_event.is_set():
-            now = time.time()
-            due_items = []
+    def _process_due_once(self, startup: bool = False) -> None:
+        now = time.time()
+        with self._lock:
+            due = [
+                r
+                for r in self.reminders
+                if not r.get("triggered") and r.get("due_ts", 0) <= now
+            ]
+
+        if not due or not self._callback:
+            return
+
+        if startup and len(due) > 1:
+            combined = "; ".join(r["message"] for r in due)
+            summary = f"You missed {len(due)} reminders: {combined}"
+            try:
+                self._callback(summary)
+            except Exception as e:
+                print(f"[ReminderManager] Startup callback error: {e}")
+                return
             with self._lock:
-                changed = False
+                due_ids = {r["id"] for r in due}
                 for r in self.reminders:
-                    if not r.get("triggered") and r.get("due_ts", 0) <= now:
+                    if r.get("id") in due_ids:
                         r["triggered"] = True
-                        due_items.append(r["message"])
-                        changed = True
-                if changed:
-                    self._save()
+                self._save()
+            return
 
-            for msg in due_items:
-                if self._callback:
-                    try:
-                        self._callback(msg)
-                    except Exception as e:
-                        print(f"[ReminderManager] Callback error: {e}")
+        for item in due:
+            try:
+                self._callback(item["message"])
+            except Exception as e:
+                print(f"[ReminderManager] Callback error: {e}")
+                continue
+            with self._lock:
+                for r in self.reminders:
+                    if r.get("id") == item["id"]:
+                        r["triggered"] = True
+                        break
+                self._save()
 
-            time.sleep(1.0)
+    def _loop(self):
+        self._process_due_once(startup=True)
+        while not self._stop_event.is_set():
+            if self._stop_event.wait(1.0):
+                break
+            self._process_due_once(startup=False)

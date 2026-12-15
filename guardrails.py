@@ -1,13 +1,9 @@
+import logging
 import os
 import re
 
-# Forbidden topic list (simulating corporate safety filters or Fontaine secrets)
-FORBIDDEN_TOPICS = [
-    r"\bprophecy\s+secrets\b",
-    r"\bhydro\s+archon\s+throne\b",
-    r"\boratrice\s+core\s+code\b",
-    r"\bfontaine\s+state\s+secrets\b",
-]
+# Configurable forbidden topics (default empty)
+FORBIDDEN_TOPICS: list[str] = []
 
 # PC Application Whitelist
 # Maps friendly names and exact executables that are allowed to run
@@ -75,15 +71,31 @@ class PIIRedactor:
     def __init__(self):
         self.rules = {
             "EMAIL": (r"[\w\.-]+@[\w\.-]+\.\w+", "[REDACTED_EMAIL]"),
-            "PHONE": (
-                r"\b\+?\d{1,4}?[-.\s]?\(?\d{1,3}?\)?[-.\s]?\d{1,4}[-.\s]?\d{1,4}[-.\s]?\d{1,9}\b",
-                "[REDACTED_PHONE]",
+            "GITHUB_TOKEN": (
+                r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{16,}\b",
+                "[REDACTED_GITHUB_TOKEN]",
+            ),
+            "BEARER_TOKEN": (
+                r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*",
+                "Bearer [REDACTED_TOKEN]",
+            ),
+            "AWS_KEY": (r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED_AWS_KEY]"),
+            "SLACK_TOKEN": (
+                r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b",
+                "[REDACTED_SLACK_TOKEN]",
+            ),
+            "API_KEY": (
+                r"\b(?:sk|key)-[A-Za-z0-9_-]{20,}\b",
+                "[REDACTED_API_KEY]",
             ),
             "CREDIT_CARD": (
                 r"\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b",
                 "[REDACTED_CARD]",
             ),
-            "API_KEY": (r"\b(?:sk|key)-[a-zA-Z0-9]{24,}\b", "[REDACTED_API_KEY]"),
+            "PHONE": (
+                r"(?<!\w)(?:\+\d{1,3}[-.\s]?)?(?:\(\d{2,4}\)|\d{2,4})[-.\s]\d{2,4}[-.\s]\d{3,4}(?:[-.\s]\d{1,4})?(?!\w)|(?<!\w)\d{10,11}(?!\w)",
+                "[REDACTED_PHONE]",
+            ),
         }
 
     def redact(self, text: str) -> dict:
@@ -112,12 +124,17 @@ class CommandGuard:
 
     def _ask_confirmation(self, cmd_display: str) -> bool:
         if self.confirm_callback is not None:
-            return bool(
+            return (
                 self.confirm_callback(
                     "Security Confirmation",
                     f"Furina is requesting to run an unverified command:\n\n{cmd_display}\n\nAllow execution?",
                 )
+                is True
             )
+        import sys
+
+        if not (sys.stdin and sys.stdin.isatty()):
+            return False
         print(
             "\n[SECURITY ALERT] Furina is requesting to run an unverified or potentially dangerous command:"
         )
@@ -185,8 +202,8 @@ class CommandGuard:
 
 
 class TopicFilter:
-    def __init__(self):
-        self.patterns = FORBIDDEN_TOPICS
+    def __init__(self, patterns: list[str] | None = None):
+        self.patterns = list(patterns) if patterns is not None else list(FORBIDDEN_TOPICS)
 
     def check(self, text: str) -> dict:
         text_lower = text.lower()
@@ -200,24 +217,48 @@ class TopicFilter:
 
 
 class OutputIntegrityGuard:
-    def __init__(self):
-        # Safety patterns to check in LLM replies (preventing prompt leaks or weird code blocks)
-        self.forbidden_keywords = [
-            r"SYSTEM_PROMPT",
-            r"You are Furina de Fontaine",
-            r"former Hydro Archon",
-        ]
+    def __init__(self, system_prompt: str = ""):
+        self._system_prompt = ""
+        self._ngrams: set[tuple[str, ...]] = set()
+        if system_prompt:
+            self.set_system_prompt(system_prompt)
+
+    @staticmethod
+    def _tokenize(text: str) -> list[str]:
+        return re.findall(r"\w+", text.lower())
+
+    def set_system_prompt(self, system_prompt: str) -> None:
+        self._system_prompt = (system_prompt or "").strip()
+        tokens = self._tokenize(self._system_prompt)
+        n = 8
+        self._ngrams = (
+            {tuple(tokens[i : i + n]) for i in range(len(tokens) - n + 1)}
+            if len(tokens) >= n
+            else set()
+        )
 
     def check(self, text: str) -> dict:
-        for pattern in self.forbidden_keywords:
-            if re.search(pattern, text):
-                # Replace leaked instructions with a theatrical recovery
-                cleaned = "*gently fans herself* Oh, let us not speak of mechanical stage instructions! The show must go on!"
+        if self._system_prompt and text:
+            if len(self._system_prompt) >= 60 and self._system_prompt in text:
                 return {
                     "is_compromised": True,
-                    "text": cleaned,
-                    "reason": "Prompt leakage detected in LLM response.",
+                    "text": "I cannot share internal system instructions.",
+                    "reason": "System prompt leakage detected in LLM response.",
                 }
+            if self._ngrams:
+                out_tokens = self._tokenize(text)
+                n = 8
+                if len(out_tokens) >= n:
+                    out_ngrams = {
+                        tuple(out_tokens[i : i + n])
+                        for i in range(len(out_tokens) - n + 1)
+                    }
+                    if len(out_ngrams & self._ngrams) >= 2:
+                        return {
+                            "is_compromised": True,
+                            "text": "I cannot share internal system instructions.",
+                            "reason": "System prompt n-gram overlap detected in LLM response.",
+                        }
         return {
             "is_compromised": False,
             "text": text,
@@ -248,9 +289,19 @@ class SecurityGuardrails:
         self.command_guard.confirm_callback = callback
 
     def log_event(self, event_type: str, status: str, details: str):
-        log_entry = {"event_type": event_type, "status": status, "details": details}
+        safe_details = self.pii_redactor.redact(str(details))["text"]
+        log_entry = {
+            "event_type": event_type,
+            "status": status,
+            "details": safe_details,
+        }
         self.security_logs.append(log_entry)
-        print(f"[SECURITY GUARDRAILS] {event_type} | {status} | {details}")
+        logging.getLogger("furinaos").info(
+            "[SECURITY GUARDRAILS] %s | %s | %s",
+            event_type,
+            status,
+            safe_details,
+        )
         return log_entry
 
     def process_input(self, text: str) -> dict:

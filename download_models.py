@@ -2,6 +2,8 @@ import os
 import sys
 import urllib.request
 
+from paths import models_dir, resolve_model_file
+
 MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
 VOICES_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
 
@@ -38,6 +40,12 @@ def download_file(url, filename):
 
 if __name__ == "__main__":
     print("Starting Kokoro Model Downloader...")
-    download_file(MODEL_URL, MODEL_FILE)
-    download_file(VOICES_URL, VOICES_FILE)
+    target_dir = models_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for url, fname in ((MODEL_URL, MODEL_FILE), (VOICES_URL, VOICES_FILE)):
+        existing, _ = resolve_model_file(fname)
+        if existing is not None:
+            print(f"File '{existing}' already exists, skipping download.")
+        else:
+            download_file(url, str(target_dir / fname))
     print("Done!")

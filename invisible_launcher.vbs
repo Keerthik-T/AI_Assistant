@@ -1,7 +1,7 @@
 ' ==============================================================================
 ' FurinaOS Invisible Autostart Launcher
 ' ==============================================================================
-' Description: Runs the start_furina.bat file completely hidden (Window Style 0),
+' Description: Runs the furinaos.bat file completely hidden (Window Style 0),
 '              preventing any command prompt windows from showing up.
 '
 ' INSTRUCTIONS FOR WINDOWS AUTOSTART:
@@ -12,7 +12,10 @@
 ' 4. Move or copy the created shortcut file into that Startup folder.
 ' ==============================================================================
 
-Dim WShell
+Dim FSO, ScriptDir, WShell
+Set FSO = CreateObject("Scripting.FileSystemObject")
+ScriptDir = FSO.GetParentFolderName(WScript.ScriptFullName)
 Set WShell = CreateObject("WScript.Shell")
-WShell.Run """c:\Users\ADMIN\AI Assistant\furinaos.bat""", 0, False
+WShell.Run """" & ScriptDir & "\furinaos.bat""", 0, False
 Set WShell = Nothing
+Set FSO = Nothing

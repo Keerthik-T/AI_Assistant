@@ -17,6 +17,9 @@ services:
       # Don't copy huge models every time we build; map them dynamically
       - ./kokoro-v1.0.onnx:/app/kokoro-v1.0.onnx
       - ./voices-v1.0.bin:/app/voices-v1.0.bin
+      - ./knowledge:/app/knowledge
       - ./memory_db:/app/memory_db
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     stdin_open: true # docker run -i
     tty: true        # docker run -t

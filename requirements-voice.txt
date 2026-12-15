@@ -1,0 +1,8 @@
+# Optional Voice stack (STT + TTS + audio I/O)
+faster-whisper>=1.2,<2.0
+kokoro-onnx>=0.5,<1.0
+numpy>=2.0,<3.0
+sounddevice>=0.5,<1.0
+soundfile>=0.14,<1.0
+SpeechRecognition>=3.16,<4.0
+PyAudio>=0.2.14,<1.0

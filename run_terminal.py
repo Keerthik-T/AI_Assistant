@@ -6,9 +6,11 @@ import numpy as np
 import sounddevice as sd
 import speech_recognition as sr
 
-from config_loader import load_config
+from config_loader import get_config
 from orchestrator import FurinaOrchestrator
+from services import play_activation_sound, proactive_daemon_loop
 from stt_engine import STTEngine
+from supervisor import Supervisor
 
 # Reconfigure stdout and stderr to use utf-8 to print emojis and unicode characters on Windows
 if hasattr(sys.stdout, "reconfigure"):
@@ -45,52 +47,6 @@ BANNER = f"""
 """
 
 
-def play_activation_sound():
-    """Play a short chime sound using sounddevice and numpy."""
-    try:
-        sample_rate = 16000
-        duration = 0.2
-        frequency = 1000
-        t = np.linspace(0, duration, int(sample_rate * duration), False)
-        envelope = np.sin(np.linspace(0, np.pi, len(t)))
-        wave = np.sin(frequency * t * 2 * np.pi) * 0.2 * envelope
-        sd.play(wave, sample_rate)
-        sd.wait()
-    except Exception as e:
-        print(f"\n{Colors.WARNING}*Chime failed: {e}*{Colors.ENDC}\n")
-
-
-def proactive_daemon_loop(orchestrator: FurinaOrchestrator, cfg: dict):
-    """
-    Background thread that wakes up periodically to check weather/news
-    and proactively announce updates (thread-safe via orchestrator.pipeline_lock).
-    """
-    interval = int(cfg["assistant"].get("proactive_interval_seconds", 300))
-    location = cfg["assistant"].get("location", "Salem, Tamil Nadu")
-    check_weather = True
-    while True:
-        time.sleep(interval)
-        print(
-            f"\n{Colors.PURPLE}[Daemon] Waking up to perform proactive checks...{Colors.ENDC}"
-        )
-        try:
-            if check_weather:
-                prompt = (
-                    f"Proactively check the live weather for {location} and announce it to me "
-                    f"theatrically. Say 'Pardon the interruption, but I have a weather update!'"
-                )
-            else:
-                prompt = (
-                    "Proactively perform a web search for the latest breaking news in technology "
-                    "and announce it to me theatrically. Say 'Pardon the interruption, but I have a news update!'"
-                )
-            check_weather = not check_weather
-            result = orchestrator.route_and_execute(prompt)
-            print_guardrail_logs(result.get("logs", []))
-        except Exception as e:
-            print(f"{Colors.FAIL}[Daemon] Error in background task: {e}{Colors.ENDC}")
-
-
 def print_guardrail_logs(logs):
     if not logs:
         return
@@ -113,7 +69,7 @@ def print_guardrail_logs(logs):
 
 
 def main():
-    cfg = load_config()
+    cfg = get_config()
     print(BANNER)
     print(f"{Colors.BLUE}Initializing FurinaOS Core Orchestrator...{Colors.ENDC}")
 
@@ -126,14 +82,26 @@ def main():
         print(f"{Colors.FAIL}Failed to initialize orchestrator: {e}{Colors.ENDC}")
         sys.exit(1)
 
+    supervisor = Supervisor()
+    supervisor.register("orchestrator", stop_fn=orchestrator.shutdown)
+
+    def _run_kb_sync():
+        try:
+            orchestrator.reindex_knowledge()
+        except Exception as e:
+            print(f"{Colors.FAIL}Knowledge base sync failed: {e}{Colors.ENDC}")
+
+    supervisor.start_background("knowledge-indexer", _run_kb_sync)
+
     # Start Reminder Scheduler
     def on_reminder_due(msg: str):
         print(f"\n{Colors.WARNING}[REMINDER DUE]: {msg}{Colors.ENDC}")
-        orchestrator.route_and_execute(
-            f"Announce this due reminder to the user theatrically: '{msg}'"
-        )
+        orchestrator.announce_reminder(msg)
 
-    orchestrator.reminders.start_scheduler(on_reminder_due)
+    orchestrator.reminders.start_scheduler(
+        on_reminder_due, stop_event=supervisor.stop_event
+    )
+    supervisor.register("reminders", stop_fn=orchestrator.reminders.stop_scheduler)
 
     # Instantiate single STT Engine for both wake-word and command listening
     print(f"{Colors.BLUE}Initializing Wake-Word & STT Engines...{Colors.ENDC}")
@@ -205,10 +173,11 @@ def main():
         )
 
     if cfg["assistant"].get("enable_proactive_daemon", True):
-        daemon_thread = threading.Thread(
-            target=proactive_daemon_loop, args=(orchestrator, cfg), daemon=True
+        supervisor.start_background(
+            "proactive-daemon",
+            proactive_daemon_loop,
+            args=(orchestrator, cfg, supervisor.stop_event),
         )
-        daemon_thread.start()
         print(
             f"{Colors.PURPLE}Proactive Background Thread started successfully.{Colors.ENDC}\n"
         )
@@ -242,19 +211,108 @@ def main():
                 if not prompt:
                     continue
 
+            if prompt.strip() == "/reindex":
+                try:
+                    stats = orchestrator.reindex_knowledge()
+                    print(f"{Colors.GREEN}Knowledge base reindexed: {stats}{Colors.ENDC}")
+                except Exception as e:
+                    print(f"{Colors.FAIL}Reindex failed: {e}{Colors.ENDC}")
+                continue
+
             if prompt.lower() in ["exit", "quit", "bye"]:
                 print(
-                    f'\n{Colors.CYAN}🎭 Lady Furina: "*waves elegantly* Farewell, my dear audience! Until our next grand performance!"{Colors.ENDC}'
+                    f'\n{Colors.CYAN}🎭 {orchestrator.persona.display_name}: "Farewell! Until next time!"{Colors.ENDC}'
                 )
+                supervisor.shutdown(timeout=5.0)
                 break
+
+            if prompt.strip() == "/models":
+                try:
+                    models = orchestrator.llm.list_models()
+                    current = orchestrator.llm.current_model
+                    print("Installed models:")
+                    for m in models:
+                        marker = "*" if m == current else " "
+                        print(f"  {marker} {m}")
+                except Exception as e:
+                    print(f"{Colors.FAIL}Failed to list models: {e}{Colors.ENDC}")
+                continue
+
+            if prompt.strip().startswith("/model "):
+                target_model = prompt.strip()[len("/model "):].strip()
+                try:
+                    switched = orchestrator.llm.set_model(target_model)
+                    print(f"{Colors.GREEN}Switched model to '{switched}'.{Colors.ENDC}")
+                except Exception as e:
+                    print(f"{Colors.FAIL}Failed to switch model: {e}{Colors.ENDC}")
+                continue
+
+            if prompt.strip() == "/persona":
+                personas = orchestrator.persona_manager.list_personas()
+                current_p = orchestrator.persona.id
+                print("Available personas:")
+                for p_id in personas:
+                    marker = "*" if p_id == current_p else " "
+                    print(f"  {marker} {p_id}")
+                continue
+
+            if prompt.strip().startswith("/persona "):
+                target_p = prompt.strip()[len("/persona "):].strip()
+                try:
+                    pack = orchestrator.set_persona(target_p)
+                    print(
+                        f"{Colors.GREEN}Switched persona to '{pack.display_name}' ({pack.id}).{Colors.ENDC}"
+                    )
+                except Exception as e:
+                    print(f"{Colors.FAIL}Failed to switch persona: {e}{Colors.ENDC}")
+                continue
+
+            if prompt.strip() == "/clear":
+                removed = orchestrator.clear_conversation_history()
+                print(f"{Colors.GREEN}Cleared {removed} stored messages.{Colors.ENDC}")
+                continue
+
+            if prompt.strip() == "/history" or prompt.strip().startswith("/history "):
+                parts = prompt.strip().split(maxsplit=1)
+                n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
+                rows = orchestrator.conversation_store.history(limit=n)
+                for row in rows:
+                    print(f"[{row['origin']}] {row['role']}: {row['content']}")
+                continue
+
+            if prompt.strip() == "/export" or prompt.strip().startswith("/export "):
+                parts = prompt.strip().split(maxsplit=1)
+                out_path = parts[1].strip() if len(parts) > 1 else "conversation_export.json"
+                orchestrator.conversation_store.export_json(out_path)
+                print(f"{Colors.GREEN}Exported conversation history to {out_path}.{Colors.ENDC}")
+                continue
+
+            if prompt.strip() == "/memories":
+                mems = orchestrator.memory.list_memories()
+                if not mems:
+                    print("No stored user memories.")
+                for m in mems:
+                    src = (m.get("metadata") or {}).get("source", "unknown")
+                    print(f"  {m['id']} [{src}]: {m['text']}")
+                continue
+
+            if prompt.strip().startswith("/memories delete "):
+                doc_id = prompt.strip()[len("/memories delete "):].strip()
+                if orchestrator.memory.delete_memory(doc_id):
+                    print(f"{Colors.GREEN}Deleted memory {doc_id}.{Colors.ENDC}")
+                else:
+                    print(f"{Colors.FAIL}Failed to delete memory {doc_id}.{Colors.ENDC}")
+                continue
 
             result = orchestrator.route_and_execute(prompt)
             print_guardrail_logs(result.get("logs", []))
 
         except KeyboardInterrupt:
             print(
-                f"\n\n{Colors.WARNING}KeyboardInterrupt detected. Continuing daemon loop...{Colors.ENDC}\n"
+                f"\n\n{Colors.WARNING}KeyboardInterrupt detected. Shutting down cleanly...{Colors.ENDC}\n"
             )
+            supervisor.shutdown(timeout=5.0)
+            break
         except Exception as e:
             print(
                 f"{Colors.FAIL}An error occurred during execution: {e}{Colors.ENDC}\n"

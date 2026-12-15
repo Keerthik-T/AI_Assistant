@@ -1,0 +1,6 @@
+# Optional Desktop GUI & OS automation dependencies
+PyQt5>=5.15,<6.0
+Pillow>=12.0,<13.0
+PyAutoGUI>=0.9.54,<1.0
+pyperclip>=1.11,<2.0
+Send2Trash>=2.1,<3.0

@@ -1,0 +1,6 @@
+# Copy this file to <data_dir>/profile.yaml (never commit your real profile.yaml)
+name: "User"
+preferences:
+  - "Prefer concise, direct technical explanations."
+  - "Use Windows-compatible command syntax when on Windows."
+notes: ""

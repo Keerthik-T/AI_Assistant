@@ -8,5 +8,5 @@ memory_db/
 static/
 kokoro-v1.0.onnx
 voices-v1.0.bin
-*.md
+README.md
 .git/

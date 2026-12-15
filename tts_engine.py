@@ -3,32 +3,45 @@ import os
 import threading
 
 import numpy as np
-from kokoro_onnx import Kokoro
 
-from config_loader import load_config
+from config_loader import get_config
+from paths import resolve_model_file
+
+
+class TTSUnavailable(RuntimeError):
+    """Raised when required Kokoro TTS model files cannot be located."""
 
 
 class TTSEngine:
-    def __init__(self, model_path=None, voices_path=None):
-        cfg = load_config()["tts"]
-        self.model_path = model_path or cfg["model_path"]
-        self.voices_path = voices_path or cfg["voices_path"]
-        self.default_voice = cfg.get("voice", "af_heart:0.65,bf_emma:0.35")
-        self.default_speed = float(cfg.get("speed", 1.08))
-        self.dynamic_expression = bool(cfg.get("dynamic_expression", True))
+    def __init__(self, model_path=None, voices_path=None, cfg=None):
+        tts_cfg = (cfg or get_config())["tts"]
+        raw_model = model_path or tts_cfg["model_path"]
+        raw_voices = voices_path or tts_cfg["voices_path"]
+        resolved_model, searched_model = resolve_model_file(raw_model)
+        resolved_voices, searched_voices = resolve_model_file(raw_voices)
+
+        if resolved_model is None or resolved_voices is None:
+            searched = [str(p) for p in (searched_model + searched_voices)]
+            raise TTSUnavailable(
+                f"TTS model files not found. Searched: {', '.join(searched)}"
+            )
+
+        self.model_path = str(resolved_model)
+        self.voices_path = str(resolved_voices)
+        self.default_voice = tts_cfg.get("voice", "af_heart:0.65,bf_emma:0.35")
+        self.default_speed = float(tts_cfg.get("speed", 1.08))
+        self.lang = str(tts_cfg.get("lang", "en-us"))
+        self.dynamic_expression = bool(tts_cfg.get("dynamic_expression", True))
         self.kokoro = None
         self._stop_event = threading.Event()
         self._voice_cache = {}
 
-        if os.path.exists(self.model_path) and os.path.exists(self.voices_path):
-            self.load_model()
-        else:
-            print(
-                "TTS model files not found yet. Will load dynamically on first request."
-            )
+        self.load_model()
 
     def load_model(self):
         if self.kokoro is None:
+            from kokoro_onnx import Kokoro
+
             print(
                 f"Initializing Kokoro TTS Engine with model={self.model_path} voices={self.voices_path}..."
             )
@@ -78,18 +91,6 @@ class TTSEngine:
         """Interrupts active speech synthesis/playback immediately."""
         self._stop_event.set()
 
-    def synthesize(
-        self,
-        text: str,
-        output_path: str = "",
-        voice: str = None,
-        speed: float = None,
-        on_audio_level=None,
-    ) -> bool:
-        return self.synthesize_stream(
-            text, voice=voice, speed=speed, on_audio_level=on_audio_level
-        )
-
     def synthesize_stream(
         self, text: str, voice: str = None, speed: float = None, on_audio_level=None
     ) -> bool:
@@ -130,7 +131,7 @@ class TTSEngine:
                         )
                         spd = speed if speed is not None else self.default_speed
                         async for samples, sample_rate in self.kokoro.create_stream(
-                            text, voice=resolved_voice, speed=spd, lang="en-us"
+                            text, voice=resolved_voice, speed=spd, lang=self.lang
                         ):
                             if self._stop_event.is_set():
                                 break

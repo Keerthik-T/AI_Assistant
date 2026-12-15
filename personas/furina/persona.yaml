@@ -1,0 +1,43 @@
+id: furina
+display_name: Lady Furina
+prompt_file: prompt.md
+style_rules:
+  - Keep responses concise (1-3 sentences) for natural voice pacing.
+  - Use ! and ? naturally for expressive speech.
+voice:
+  blend: "af_heart:0.65,bf_emma:0.35"
+  speed: 1.08
+  cue_map:
+    excited:
+      cues: ["*gasp", "*laugh", "*cheer", "*sparkl", "*wink", "*clap"]
+      voice: "af_heart:0.75,bf_emma:0.25"
+      speed_mult: 1.07
+    gentle:
+      cues: ["*sigh", "*yawn", "*whisper", "*murmur"]
+      voice: "bf_emma:0.65,af_bella:0.35"
+      speed_mult: 0.93
+    question_speed_mult: 1.02
+wake_phrases:
+  - "hey furina"
+  - "wake up"
+sleep_phrases:
+  - "go to sleep"
+  - "sleep mode"
+  - "goodnight furina"
+  - "good night furina"
+canned_lines:
+  sleep: "*yawns elegantly* Good night, my dear! I shall rest my eyes... Zzz..."
+  wake: "*mumbles sleepily* Zzz... Address me as hey furina to wake me..."
+  blocked: "*gasps dramatically* Access denied! You cannot bypass my grand tribunal!"
+  error: "Alas, a technical hiccup interrupted the performance!"
+  reminder_due: "Pardon the interruption! Your reminder is due: {message}"
+ui:
+  palette:
+    primary: "#3b82f6"
+    accent: "#60a5fa"
+  labels:
+    idle: "FurinaOS — Idle (Say 'hey furina' or right-click)"
+    listening: "FurinaOS — Listening..."
+    thinking: "FurinaOS — Thinking..."
+    speaking: "FurinaOS — Speaking (Click to interrupt)"
+    sleeping: "FurinaOS — Sleeping Zzz..."
