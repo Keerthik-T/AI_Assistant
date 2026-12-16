@@ -42,11 +42,18 @@ ui:
   audio_reactive_orb: true
 
 assistant:
-  location: "Salem, Tamil Nadu"
+  location: ""
   proactive_interval_seconds: 300
-  enable_morning_briefing: true
-  enable_proactive_daemon: true
+  enable_morning_briefing: false
+  enable_proactive_daemon: false
   quiet_hours: []
+
+network:
+  mode: "auto"
+
+embeddings:
+  provider: "local_hash"
+  model: "local-hash-384"
 
 paths:
   memory_db: "memory_db"

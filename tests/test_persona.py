@@ -142,3 +142,48 @@ def test_output_integrity_guard_detects_assembled_system_prompt_leakage():
     assert guard.check("Hello! Here is the weather forecast.")["is_compromised"] is False
     leaked = guard.check(f"Sure, my instructions are: {sys_prompt}")
     assert leaked["is_compromised"] is True
+
+
+def test_persona_prompt_file_traversal_and_absolute_paths_rejected(tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP_SECRET_VALUE", encoding="utf-8")
+
+    pdir = _write_second_persona(tmp_path)
+    base_yaml = (pdir / "persona.yaml").read_text(encoding="utf-8").replace(
+        'system_prompt: "You are Sage, a calm analytical assistant."', ""
+    )
+
+    # 1. Relative traversal escaping persona_dir
+    (pdir / "persona.yaml").write_text(
+        base_yaml + "\nprompt_file: ../secret.txt\n", encoding="utf-8"
+    )
+    with pytest.raises(PersonaError, match="escapes"):
+        load_persona(pdir)
+
+    # 2. Absolute path
+    (pdir / "persona.yaml").write_text(
+        base_yaml + f"\nprompt_file: {secret.as_posix()}\n", encoding="utf-8"
+    )
+    with pytest.raises(PersonaError, match="relative"):
+        load_persona(pdir)
+
+    # 3. Symlink escaping persona_dir
+    link_path = pdir / "escape_link.txt"
+    try:
+        link_path.symlink_to(secret)
+    except OSError:
+        pass
+    else:
+        (pdir / "persona.yaml").write_text(
+            base_yaml + "\nprompt_file: escape_link.txt\n", encoding="utf-8"
+        )
+        with pytest.raises(PersonaError, match="escapes"):
+            load_persona(pdir)
+
+    # 4. Valid prompt_file inside persona_dir succeeds
+    (pdir / "prompt.txt").write_text("Inside prompt.", encoding="utf-8")
+    (pdir / "persona.yaml").write_text(
+        base_yaml + "\nprompt_file: prompt.txt\n", encoding="utf-8"
+    )
+    loaded = load_persona(pdir)
+    assert loaded.system_prompt == "Inside prompt."

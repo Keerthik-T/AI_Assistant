@@ -288,3 +288,32 @@ class OllamaProvider(LLMProvider):
             model=str(data.get("model") or model),
             raw_meta=data,
         )
+
+    def embed(self, texts: list[str], model: Optional[str] = None) -> list[list[float]]:
+        target = model or self.default_model
+        url = f"{self.base_url}/api/embed"
+        try:
+            resp = requests.post(
+                url,
+                json={"model": target, "input": texts},
+                timeout=self._timeout(),
+            )
+            if resp.status_code == 404:
+                # Older Ollama fallback: /api/embeddings (single prompt at a time)
+                vectors: list[list[float]] = []
+                for text in texts:
+                    r2 = requests.post(
+                        f"{self.base_url}/api/embeddings",
+                        json={"model": target, "prompt": text},
+                        timeout=self._timeout(),
+                    )
+                    r2.raise_for_status()
+                    vectors.append(list(map(float, r2.json().get("embedding", []))))
+                return vectors
+            resp.raise_for_status()
+            data = resp.json()
+            return [list(map(float, vec)) for vec in (data.get("embeddings") or [])]
+        except requests.Timeout as e:
+            raise LLMTimeoutError(f"Ollama embed timed out at {self.base_url}.") from e
+        except requests.RequestException as e:
+            raise self._unreachable_error(e) from e

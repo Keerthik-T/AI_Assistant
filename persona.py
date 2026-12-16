@@ -84,8 +84,14 @@ def load_persona(persona_dir: Path) -> PersonaPack:
     prompt_text = str(raw.get("system_prompt") or "").strip()
     prompt_file = raw.get("prompt_file")
     if prompt_file:
-        p_path = (Path(persona_dir) / str(prompt_file)).resolve()
-        if not p_path.exists():
+        base_dir = Path(persona_dir).resolve()
+        raw_prompt_path = Path(str(prompt_file))
+        if raw_prompt_path.is_absolute():
+            raise PersonaError(f"Persona prompt_file must be a relative path: {prompt_file}")
+        p_path = (base_dir / raw_prompt_path).resolve()
+        if not p_path.is_relative_to(base_dir):
+            raise PersonaError(f"Persona prompt_file escapes persona directory: {prompt_file}")
+        if not p_path.exists() or not p_path.is_file():
             raise PersonaError(f"Persona prompt_file not found: {p_path}")
         prompt_text = p_path.read_text(encoding="utf-8").strip()
 

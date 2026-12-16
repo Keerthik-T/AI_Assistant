@@ -2,8 +2,6 @@ import asyncio
 import os
 import threading
 
-import numpy as np
-
 from config_loader import get_config
 from paths import resolve_model_file
 
@@ -80,6 +78,8 @@ class TTSEngine:
         if not styles:
             return "af_bella"
 
+        import numpy as np
+
         total = sum(weights) or 1.0
         blended = np.zeros_like(styles[0], dtype=np.float32)
         for style, weight in zip(styles, weights):
@@ -142,6 +142,8 @@ class TTSEngine:
                                 )
                                 stream.start()
                             if on_audio_level is not None:
+                                import numpy as np
+
                                 rms = float(np.sqrt(np.mean(samples_f32**2)))
                                 level = min(1.0, rms * 4.5)
                                 on_audio_level(level)

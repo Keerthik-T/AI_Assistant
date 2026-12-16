@@ -78,3 +78,45 @@ def test_no_hardcoded_admin_or_c_drive_paths():
         assert "ADMIN" not in text, f"Found ADMIN in {path.name}"
         assert "C:\\Users" not in text and "c:\\Users" not in text, f"Found C:\\Users in {path.name}"
         assert 'disk_usage("C:' not in text, f"Found hardcoded C: disk_usage in {path.name}"
+
+
+def test_core_and_voice_modules_import_without_optional_deps_and_fail_friendly(monkeypatch):
+    blocked_prefixes = {
+        "numpy",
+        "speech_recognition",
+        "faster_whisper",
+        "kokoro_onnx",
+        "sounddevice",
+        "soundfile",
+        "PyQt5",
+        "pyaudio",
+    }
+    real_import = builtins.__import__
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name.split(".")[0] in blocked_prefixes:
+            raise ImportError(f"stubbed missing {name}")
+        return real_import(name, globals, locals, fromlist, level)
+
+    for mod in list(sys.modules):
+        if mod.split(".")[0] in blocked_prefixes:
+            monkeypatch.delitem(sys.modules, mod, raising=False)
+    for target_mod in ("stt_engine", "tts_engine", "orchestrator", "ui_desktop"):
+        monkeypatch.delitem(sys.modules, target_mod, raising=False)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+
+    stt_mod = importlib.import_module("stt_engine")
+    importlib.import_module("tts_engine")
+    importlib.import_module("orchestrator")
+    ui_mod = importlib.import_module("ui_desktop")
+
+    assert stt_mod.match_wake_phrase("hey furina, what time is it", ["hey furina"])
+
+    import pytest
+
+    with pytest.raises(stt_mod.STTUnavailable, match="requirements-voice.txt"):
+        stt_mod.STTEngine()
+
+    with pytest.raises(RuntimeError, match="requirements-gui.txt"):
+        ui_mod.FurinaWorker()

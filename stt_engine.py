@@ -1,12 +1,17 @@
 import os
 import re
 import time
-
-import numpy as np
-import speech_recognition as sr
-from faster_whisper import WhisperModel
+from typing import TYPE_CHECKING, Any
 
 from config_loader import get_config
+
+if TYPE_CHECKING:
+    import numpy as np
+    import speech_recognition as sr
+
+
+class STTUnavailable(RuntimeError):
+    """Raised when required STT voice dependencies are not installed."""
 
 
 def match_wake_phrase(text: str, wake_phrases: list[str]) -> bool:
@@ -31,6 +36,13 @@ class STTEngine:
         compute_type = compute_type or stt_cfg["compute_type"]
 
         print(f"Initializing STT Engine with model '{model_size}' on '{device}'...")
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as exc:
+            raise STTUnavailable(
+                "Voice STT dependencies are not installed (missing 'faster-whisper'). "
+                "Install optional voice dependencies via: pip install -r requirements-voice.txt"
+            ) from exc
         # Under low resource (Ryzen 5 5600G CPU), using CPU with int8 quantization
         self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
         self.sample_rate = 16000
@@ -43,7 +55,7 @@ class STTEngine:
         self.phrase_time_limit = float(stt_cfg.get("phrase_time_limit", 15.0))
         self.wake_word_timeout = float(stt_cfg.get("wake_word_timeout", 5.0))
 
-    def transcribe_audio_array(self, audio_data: np.ndarray) -> str:
+    def transcribe_audio_array(self, audio_data: "np.ndarray") -> str:
         """
         Transcribe raw float32 mono 16kHz audio data.
         """
@@ -53,20 +65,34 @@ class STTEngine:
         segments, _ = self.model.transcribe(audio_data, **kwargs)
         return "".join([segment.text for segment in segments]).strip()
 
-    def transcribe_sr_audio(self, audio: sr.AudioData) -> str:
+    def transcribe_sr_audio(self, audio: "sr.AudioData") -> str:
         """
         Transcribe a SpeechRecognition AudioData object directly using the loaded model.
         """
+        try:
+            import numpy as np
+        except ImportError as exc:
+            raise STTUnavailable(
+                "Voice STT dependencies are not installed (missing 'numpy'). "
+                "Install optional voice dependencies via: pip install -r requirements-voice.txt"
+            ) from exc
         raw_pcm = audio.get_raw_data(convert_rate=self.sample_rate, convert_width=2)
         audio_np = np.frombuffer(raw_pcm, dtype=np.int16).astype(np.float32) / 32768.0
         return self.transcribe_audio_array(audio_np)
 
     def listen_for_wake_word(
-        self, recognizer: sr.Recognizer, microphone: sr.Microphone
+        self, recognizer: "sr.Recognizer", microphone: "sr.Microphone"
     ) -> bool:
         """
         Continuously listens for any configured wake-word using the single loaded model.
         """
+        try:
+            import speech_recognition as sr
+        except ImportError as exc:
+            raise STTUnavailable(
+                "Voice STT dependencies are not installed (missing 'speech_recognition'). "
+                "Install optional voice dependencies via: pip install -r requirements-voice.txt"
+            ) from exc
         try:
             with microphone as source:
                 audio = recognizer.listen(
@@ -86,11 +112,18 @@ class STTEngine:
             return False
 
     def listen_and_transcribe(
-        self, recognizer: sr.Recognizer, microphone: sr.Microphone
+        self, recognizer: "sr.Recognizer", microphone: "sr.Microphone"
     ) -> str:
         """
         Dynamically records a command using VAD pause_threshold (stops when user finishes speaking).
         """
+        try:
+            import speech_recognition as sr
+        except ImportError as exc:
+            raise STTUnavailable(
+                "Voice STT dependencies are not installed (missing 'speech_recognition'). "
+                "Install optional voice dependencies via: pip install -r requirements-voice.txt"
+            ) from exc
         prev_pause = recognizer.pause_threshold
         recognizer.pause_threshold = self.pause_threshold
         try:
@@ -109,7 +142,7 @@ class STTEngine:
         finally:
             recognizer.pause_threshold = prev_pause
 
-    def record_microphone(self, duration: float = 5.0) -> np.ndarray:
+    def record_microphone(self, duration: float = 5.0) -> Any:
         """
         Legacy fixed-duration recorder kept for fallback/testing.
         """

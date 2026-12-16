@@ -5,23 +5,10 @@ import re
 # Configurable forbidden topics (default empty)
 FORBIDDEN_TOPICS: list[str] = []
 
-# PC Application Whitelist
-# Maps friendly names and exact executables that are allowed to run
-APP_WHITELIST = {
-    "notepad": "notepad.exe",
-    "calculator": "calc.exe",
-    "calc": "calc.exe",
-    "taskmgr": "taskmgr.exe",
-    "explorer": "explorer.exe",
-    "browser": "start",  # Handled specially to open default browser
-    "operagx": os.path.expandvars(r"%LOCALAPPDATA%\Programs\Opera GX\opera.exe"),
-    "ping": "ping",
-    "netstat": "netstat",
-    "nmap": "nmap",
-    "cmd": None,  # Blocked explicitly
-    "powershell": None,
-    "bash": None,
-}
+# Note: The legacy Windows-only APP_WHITELIST and CommandGuard blocklist were
+# intentionally removed. Shell-name blocklists give false assurance (e.g.
+# /bin/bash or sh bypasses); OS command execution is gated by PermissionPolicy
+# (human ASK confirmation for user origin, DENY for non-user origins).
 
 
 class PromptInjectionGuard:
@@ -117,90 +104,6 @@ class PIIRedactor:
         }
 
 
-class CommandGuard:
-    def __init__(self, confirm_callback=None):
-        self.whitelist = APP_WHITELIST
-        self.confirm_callback = confirm_callback
-
-    def _ask_confirmation(self, cmd_display: str) -> bool:
-        if self.confirm_callback is not None:
-            return (
-                self.confirm_callback(
-                    "Security Confirmation",
-                    f"Furina is requesting to run an unverified command:\n\n{cmd_display}\n\nAllow execution?",
-                )
-                is True
-            )
-        import sys
-
-        if not (sys.stdin and sys.stdin.isatty()):
-            return False
-        print(
-            "\n[SECURITY ALERT] Furina is requesting to run an unverified or potentially dangerous command:"
-        )
-        print(f"Command: {cmd_display}")
-        try:
-            response = input("Allow this command to run? [Y/N]: ").strip().lower()
-        except EOFError:
-            response = "n"
-        return response in ["y", "yes"]
-
-    def validate(self, cmd_name: str, args: list = None) -> dict:
-        """
-        Validates OS command execution.
-        """
-        cmd_lower = cmd_name.lower().strip()
-
-        executable = cmd_name
-        is_whitelisted = True
-
-        # Check against whitelist
-        if cmd_lower not in self.whitelist:
-            is_whitelisted = False
-        else:
-            executable = self.whitelist[cmd_lower]
-            if executable is None:
-                return {
-                    "is_allowed": False,
-                    "command": None,
-                    "reason": f"Command '{cmd_name}' is explicitly blocked for OS security.",
-                }
-
-        # Validate arguments to prevent injection of operators like &, |, ;, `, $
-        sanitized_args = []
-        if args:
-            danger_chars = r"[&|;`$\(\)<>\*]"
-            for arg in args:
-                # If dangerous characters are found, treat it as unverified instead of auto-blocking
-                if re.search(danger_chars, str(arg)):
-                    is_whitelisted = False
-                sanitized_args.append(str(arg))
-
-        if not is_whitelisted:
-            args_str = " ".join(sanitized_args) if sanitized_args else ""
-            cmd_display = f"{executable} {args_str}".strip()
-            if self._ask_confirmation(cmd_display):
-                return {
-                    "is_allowed": True,
-                    "executable": executable,
-                    "args": sanitized_args,
-                    "reason": "User manually approved execution.",
-                }
-            else:
-                return {
-                    "is_allowed": False,
-                    "command": None,
-                    "reason": f"Command '{cmd_name}' was blocked by the user.",
-                }
-
-        return {
-            "is_allowed": True,
-            "executable": executable,
-            "args": sanitized_args,
-            "reason": "Whitelisted and sanitized",
-        }
-
-
 class TopicFilter:
     def __init__(self, patterns: list[str] | None = None):
         self.patterns = list(patterns) if patterns is not None else list(FORBIDDEN_TOPICS)
@@ -270,15 +173,14 @@ class SecurityGuardrails:
     def __init__(self, confirm_callback=None):
         self.prompt_guard = PromptInjectionGuard()
         self.pii_redactor = PIIRedactor()
-        self.command_guard = CommandGuard(confirm_callback=confirm_callback)
         self.topic_filter = TopicFilter()
         self.output_guard = OutputIntegrityGuard()
+        self.confirm_callback = confirm_callback
 
         # Guardrail activation toggles
         self.toggles = {
             "prompt_injection": True,
             "pii_redaction": True,
-            "command_whitelist": True,
             "topic_filtering": True,
             "output_validation": True,
         }
@@ -286,7 +188,7 @@ class SecurityGuardrails:
         self.security_logs = []
 
     def set_confirm_callback(self, callback):
-        self.command_guard.confirm_callback = callback
+        self.confirm_callback = callback
 
     def log_event(self, event_type: str, status: str, details: str):
         safe_details = self.pii_redactor.redact(str(details))["text"]
@@ -317,28 +219,9 @@ class SecurityGuardrails:
             "risk_score": 0,
         }
 
-        # 1. PII Redaction
-        if self.toggles["pii_redaction"]:
-            pii_res = self.pii_redactor.redact(text)
-            if pii_res["redacted_count"] > 0:
-                result["processed_text"] = pii_res["text"]
-                log = self.log_event(
-                    "PII_REDACTION",
-                    "ALERT",
-                    f"Masked {pii_res['redacted_count']} sensitive elements.",
-                )
-                result["logs"].append(log)
-            else:
-                log = self.log_event(
-                    "PII_REDACTION", "PASS", "No sensitive personal data detected."
-                )
-                result["logs"].append(log)
-        else:
-            log = self.log_event("PII_REDACTION", "DISABLED", "PII redaction skipped.")
-            result["logs"].append(log)
-
-        # Use redacted text for subsequent filters to avoid leakage in logging
-        current_text = result["processed_text"]
+        # PII redaction is applied at egress (logs, history export, non-local LLM providers),
+        # not on local-model user input.
+        current_text = text
 
         # 2. Prompt Injection Guard
         if self.toggles["prompt_injection"]:
@@ -414,35 +297,6 @@ class SecurityGuardrails:
             result["logs"].append(log)
 
         return result
-
-    def process_command(self, cmd_name: str, args: list = None) -> dict:
-        """
-        Validates OS execution.
-        """
-        if self.toggles["command_whitelist"]:
-            res = self.command_guard.validate(cmd_name, args)
-            if not res["is_allowed"]:
-                self.log_event("COMMAND_EXECUTION", "BLOCKED", res["reason"])
-            else:
-                self.log_event(
-                    "COMMAND_EXECUTION",
-                    "PASS",
-                    f"Execution allowed: {res['executable']} with arguments: {args}",
-                )
-            return res
-        else:
-            # Dangerous fallback bypass
-            self.log_event(
-                "COMMAND_EXECUTION",
-                "BYPASSED_WARNING",
-                f"Executing raw unsanitized command: {cmd_name} {args}",
-            )
-            return {
-                "is_allowed": True,
-                "executable": cmd_name,
-                "args": args,
-                "reason": "Guardrail disabled",
-            }
 
 
 # Simple sanity test when run directly

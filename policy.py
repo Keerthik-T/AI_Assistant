@@ -6,35 +6,15 @@ from typing import Any, Callable, Iterable, Optional
 
 from tool_registry import ToolSpec, coerce_arg
 
-VALID_ORIGINS = frozenset({"user", "reminder", "proactive", "system"})
+VALID_ORIGINS = frozenset({"user", "reminder", "proactive", "system", "job"})
+_CONTENT_PREVIEW_LIMIT = 400
 
-# Non-user origins may only execute SAFE read-only tools.
-SAFE_READ_TOOLS_FOR_NON_USER = frozenset(
-    {
-        "weather",
-        "web_search",
-        "get_system_metrics",
-        "recall",
-        "list_reminders",
-    }
-)
 
-ALWAYS_ASK_DESTRUCTIVE = frozenset(
-    {
-        "delete_item",
-        "system_power",
-        "execute",
-        "push_github",
-    }
-)
-
-OUTSIDE_ALLOWLIST_TOOLS = frozenset(
-    {
-        "read_file",
-        "clipboard_read",
-        "take_screenshot",
-    }
-)
+def _truncate_preview(text: Any, limit: int = _CONTENT_PREVIEW_LIMIT) -> str:
+    raw = str(text or "")
+    if len(raw) <= limit:
+        return raw
+    return raw[:limit] + f"... [truncated {len(raw) - limit} chars]"
 
 
 class PermissionPolicy:
@@ -72,95 +52,158 @@ class PermissionPolicy:
                 return True
         return False
 
-    def decide(self, spec: ToolSpec, args: Any, origin: str = "user") -> str:
-        """Return ALLOW, ASK, or DENY for the given tool spec, args, and origin."""
+    @staticmethod
+    def _path_within(filepath: str, base_dir: str) -> bool:
+        if not filepath or not base_dir:
+            return False
+        try:
+            target = Path(filepath).expanduser().resolve()
+            base = Path(base_dir).expanduser().resolve()
+            return target == base or base in target.parents
+        except Exception:
+            return False
+
+    def _job_has_grant(self, spec: ToolSpec, args: Any, grants: Optional[Iterable[str]]) -> bool:
+        grant_list = [str(g).strip() for g in (grants or []) if str(g).strip()]
+        if not grant_list:
+            return False
+
+        if spec.egress in ("network", "browser"):
+            if "net:none" in grant_list:
+                return False
+            if "net:allow" not in grant_list and f"tool:{spec.name}" not in grant_list:
+                return False
+
+        if f"tool:{spec.name}" in grant_list:
+            return True
+
+        if spec.name == "read_file":
+            fp = coerce_arg(args, "filepath", 0, "")
+            return any(
+                self._path_within(fp, g[len("fs.read:") :])
+                for g in grant_list
+                if g.startswith("fs.read:")
+            ) or any(
+                self._path_within(fp, g[len("fs.write:") :])
+                for g in grant_list
+                if g.startswith("fs.write:")
+            )
+
+        if spec.name in ("write_file", "create_folder", "delete_item"):
+            key = "path" if spec.name in ("create_folder", "delete_item") else "filepath"
+            fp = coerce_arg(args, key, 0, "")
+            return any(
+                self._path_within(fp, g[len("fs.write:") :])
+                for g in grant_list
+                if g.startswith("fs.write:")
+            )
+
+        if spec.name == "execute":
+            cmd = coerce_arg(args, "command", 0, "").strip()
+            return any(
+                cmd == g[len("exec:") :] or cmd.startswith(g[len("exec:") :] + " ")
+                for g in grant_list
+                if g.startswith("exec:")
+            )
+
+        if spec.risk == "SAFE" and "risk:safe" in grant_list:
+            return True
+
+        return False
+
+    def decide(
+        self,
+        spec: ToolSpec,
+        args: Any,
+        origin: str = "user",
+        tainted: bool = False,
+        grants: Optional[Iterable[str]] = None,
+    ) -> str:
+        """Return ALLOW, ASK, or DENY for the given tool spec, args, origin, and taint state."""
         if origin not in VALID_ORIGINS:
             return "DENY"
 
+        if origin == "job":
+            return "ALLOW" if self._job_has_grant(spec, args, grants) else "DENY"
+
         if origin != "user":
-            if spec.risk == "SAFE" and spec.name in SAFE_READ_TOOLS_FOR_NON_USER:
+            if spec.risk == "SAFE" and spec.non_user_allowed:
                 return "ALLOW"
             return "DENY"
 
-        # User origin rules:
-        if spec.name in ALWAYS_ASK_DESTRUCTIVE:
+        # Tainted-turn rules (after external/untrusted content was observed in this turn).
+        if tainted:
+            if spec.tainted_deny:
+                return "DENY"
+            if spec.tainted_behavior == "deny_unless_user_stated":
+                source = args.get("source") if isinstance(args, dict) else None
+                if source != "user_stated":
+                    return "DENY"
+
+        if spec.arg_validator is not None:
+            override, _reason = spec.arg_validator(args, self)
+            if override in ("ALLOW", "ASK", "DENY"):
+                if tainted and override == "ALLOW" and spec.risk != "SAFE" and not spec.reads_external:
+                    return "ASK"
+                return override
+
+        if spec.requires_confirm or spec.risk == "DESTRUCTIVE":
             return "ASK"
 
-        if spec.name == "manage_processes":
-            action = coerce_arg(args, "action", 0, "list").strip().lower()
-            if action == "kill":
-                return "ASK"
-            return "ALLOW"
-
-        if spec.name in ("write_file", "create_folder"):
+        if tainted and (spec.risk != "SAFE" or spec.egress != "none"):
             return "ASK"
 
-        if spec.name == "read_file":
-            filepath = coerce_arg(args, "filepath", 0, "")
-            return "ALLOW" if self._is_path_allowed(filepath) else "ASK"
-
-        if spec.name in ("clipboard_read", "take_screenshot"):
-            # Clipboard and screenshots capture data outside any directory allowlist.
-            return "ASK"
-
-        if spec.risk == "SAFE":
-            return "ALLOW"
-
-        if spec.risk in ("SENSITIVE", "WRITE"):
+        if spec.risk in ("SAFE", "SENSITIVE", "WRITE"):
             return "ALLOW"
 
         return "ASK"
 
-    def _format_prompt(self, spec: ToolSpec, args: Any) -> tuple[str, str]:
+    def _format_prompt(
+        self, spec: ToolSpec, args: Any, tainted: bool = False
+    ) -> tuple[str, str]:
         if spec.name == "manage_processes":
             proc_name = coerce_arg(args, "name", 1, "").strip()
             matches = self._matching_processes(proc_name)
             match_text = ", ".join(matches) if matches else "(none)"
-            return (
-                "Confirm Process Kill",
-                f"Allow killing exact process '{proc_name}'?\nMatching processes: {match_text}",
-            )
-        if spec.name == "delete_item":
+            title = "Confirm Process Kill"
+            msg = f"Allow killing exact process '{proc_name}'?\nMatching processes: {match_text}"
+        elif spec.name == "delete_item":
             path = coerce_arg(args, "path", 0, "")
-            return (
-                "Confirm Delete",
-                f"Allow moving to trash:\n{path}",
-            )
-        if spec.name == "execute":
-            cmd = coerce_arg(args, "command", 0, "")
-            return (
-                "Confirm Command Execution",
-                f"Allow executing command:\n{cmd}",
-            )
-        if spec.name == "system_power":
+            title = "Confirm Delete"
+            msg = f"Allow moving to trash:\n{path}"
+        elif spec.name == "execute":
+            cmd = _truncate_preview(coerce_arg(args, "command", 0, ""))
+            title = "Confirm Command Execution"
+            msg = f"Allow executing command:\n{cmd}"
+        elif spec.name == "system_power":
             action = coerce_arg(args, "action", 0, "")
-            return (
-                "Confirm System Power Action",
-                f"Allow system power action: {action}",
-            )
-        if spec.name == "write_file":
+            title = "Confirm System Power Action"
+            msg = f"Allow system power action: {action}"
+        elif spec.name == "write_file":
             filepath = coerce_arg(args, "filepath", 0, "")
-            return (
-                "Confirm File Write",
-                f"Allow writing to file:\n{filepath}",
-            )
-        if spec.name == "create_folder":
+            content = _truncate_preview(coerce_arg(args, "content", 1, ""))
+            title = "Confirm File Write"
+            msg = f"Allow writing to file:\n{filepath}\n\nContent preview:\n{content}"
+        elif spec.name == "create_folder":
             path = coerce_arg(args, "path", 0, "")
-            return (
-                "Confirm Folder Creation",
-                f"Allow creating folder:\n{path}",
-            )
-        if spec.name == "push_github":
+            title = "Confirm Folder Creation"
+            msg = f"Allow creating folder:\n{path}"
+        elif spec.name == "push_github":
             repo = coerce_arg(args, "repo", 0, "")
             filepath = coerce_arg(args, "filepath", 1, "")
-            return (
-                "Confirm GitHub Push",
-                f"Allow pushing '{filepath}' to repository '{repo}'?",
+            content = _truncate_preview(coerce_arg(args, "content", 2, ""))
+            title = "Confirm GitHub Push"
+            msg = (
+                f"Allow pushing '{filepath}' to repository '{repo}'?\n\n"
+                f"Content preview:\n{content}"
             )
-        return (
-            f"Confirm {spec.name}",
-            f"Allow running tool '{spec.name}' with args: {args}",
-        )
+        else:
+            title = f"Confirm {spec.name}"
+            msg = f"Allow running tool '{spec.name}' with args: {args}"
+
+        if tainted:
+            msg = f"Warning: this action follows untrusted content.\n\n{msg}"
+        return title, msg
 
     @staticmethod
     def _matching_processes(exact_name: str) -> list[str]:
@@ -180,22 +223,27 @@ class PermissionPolicy:
             return []
 
     def authorize(
-        self, spec: ToolSpec, args: Any, origin: str = "user"
+        self,
+        spec: ToolSpec,
+        args: Any,
+        origin: str = "user",
+        tainted: bool = False,
+        grants: Optional[Iterable[str]] = None,
     ) -> tuple[bool, str]:
         """Evaluate policy and, if ASK, obtain explicit confirmation (fail-closed)."""
-        decision = self.decide(spec, args, origin=origin)
+        decision = self.decide(spec, args, origin=origin, tainted=tainted, grants=grants)
         if decision == "ALLOW":
             return True, "Allowed"
         if decision == "DENY":
-            return False, f"Tool '{spec.name}' is denied for origin '{origin}'."
+            suffix = " (tainted turn)" if tainted else ""
+            return False, f"Tool '{spec.name}' is denied for origin '{origin}'{suffix}."
 
-        if spec.name == "manage_processes":
-            action = coerce_arg(args, "action", 0, "list").strip().lower()
-            proc_name = coerce_arg(args, "name", 1, "").strip()
-            if action == "kill" and not proc_name:
-                return False, "Denied: manage_processes kill requires an exact process name."
+        if spec.arg_validator is not None:
+            override, reason = spec.arg_validator(args, self)
+            if override == "DENY":
+                return False, reason
 
-        title, message = self._format_prompt(spec, args)
+        title, message = self._format_prompt(spec, args, tainted=tainted)
         if self.confirm_callback is not None:
             try:
                 allowed = self.confirm_callback(title, message) is True

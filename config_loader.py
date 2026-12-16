@@ -54,11 +54,18 @@ DEFAULT_CONFIG = {
         "audio_reactive_orb": True,
     },
     "assistant": {
-        "location": "Salem, Tamil Nadu",
+        "location": "",
         "proactive_interval_seconds": 300,
-        "enable_morning_briefing": True,
-        "enable_proactive_daemon": True,
+        "enable_morning_briefing": False,
+        "enable_proactive_daemon": False,
         "quiet_hours": [],
+    },
+    "network": {
+        "mode": "auto",
+    },
+    "embeddings": {
+        "provider": "local_hash",
+        "model": "local-hash-384",
     },
     "paths": {
         "memory_db": "memory_db",
@@ -108,6 +115,23 @@ def validate_config(
                     )
             continue
         if key not in defaults:
+            if prefix == "llm":
+                from providers.registry import get_provider_registry
+
+                spec = get_provider_registry().get(str(key))
+                if spec is not None:
+                    if not isinstance(value, dict):
+                        raise ConfigError(
+                            f"Config key '{full_key}' must be a mapping, got {type(value).__name__}"
+                        )
+                    for secret_k in ("api_key", "secret", "password", "token"):
+                        if secret_k in value:
+                            raise ConfigError(
+                                f"Secrets are not allowed in config.yaml ('{full_key}.{secret_k}'). Use OS keyring or environment variables."
+                            )
+                    if spec.config_schema:
+                        validate_config(value, spec.config_schema, prefix=full_key)
+                    continue
             raise ConfigError(f"Unknown config key: '{full_key}'")
 
         expected = defaults[key]

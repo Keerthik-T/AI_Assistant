@@ -6,11 +6,9 @@ import numpy as np
 import sounddevice as sd
 import speech_recognition as sr
 
+from clients.api_client import connect_or_start_daemon
 from config_loader import get_config
-from orchestrator import FurinaOrchestrator
-from services import play_activation_sound, proactive_daemon_loop
 from stt_engine import STTEngine
-from supervisor import Supervisor
 
 # Reconfigure stdout and stderr to use utf-8 to print emojis and unicode characters on Windows
 if hasattr(sys.stdout, "reconfigure"):
@@ -73,35 +71,25 @@ def main():
     print(BANNER)
     print(f"{Colors.BLUE}Initializing FurinaOS Core Orchestrator...{Colors.ENDC}")
 
+    print(f"{Colors.BLUE}Connecting to FurinaOS Core Daemon...{Colors.ENDC}")
+
     try:
-        orchestrator = FurinaOrchestrator()
+        api_client, owned_server = connect_or_start_daemon()
         print(
-            f"{Colors.GREEN}Successfully loaded FurinaOS! Stage is set.{Colors.ENDC}\n"
+            f"{Colors.GREEN}Connected to FurinaOS Core Daemon ({api_client.base_url}).{Colors.ENDC}\n"
         )
     except Exception as e:
-        print(f"{Colors.FAIL}Failed to initialize orchestrator: {e}{Colors.ENDC}")
+        print(f"{Colors.FAIL}Failed to connect/start FurinaOS daemon: {e}{Colors.ENDC}")
         sys.exit(1)
 
-    supervisor = Supervisor()
-    supervisor.register("orchestrator", stop_fn=orchestrator.shutdown)
-
-    def _run_kb_sync():
+    def _terminal_confirm(title: str, message: str) -> bool:
+        print(f"\n{Colors.WARNING}[CONFIRMATION REQUIRED] {title}{Colors.ENDC}")
+        print(message)
         try:
-            orchestrator.reindex_knowledge()
-        except Exception as e:
-            print(f"{Colors.FAIL}Knowledge base sync failed: {e}{Colors.ENDC}")
-
-    supervisor.start_background("knowledge-indexer", _run_kb_sync)
-
-    # Start Reminder Scheduler
-    def on_reminder_due(msg: str):
-        print(f"\n{Colors.WARNING}[REMINDER DUE]: {msg}{Colors.ENDC}")
-        orchestrator.announce_reminder(msg)
-
-    orchestrator.reminders.start_scheduler(
-        on_reminder_due, stop_event=supervisor.stop_event
-    )
-    supervisor.register("reminders", stop_fn=orchestrator.reminders.stop_scheduler)
+            ans = input("Allow? [y/N]: ").strip().lower()
+        except EOFError:
+            ans = "n"
+        return ans in ("y", "yes")
 
     # Instantiate single STT Engine for both wake-word and command listening
     print(f"{Colors.BLUE}Initializing Wake-Word & STT Engines...{Colors.ENDC}")
@@ -221,97 +209,23 @@ def main():
 
             if prompt.lower() in ["exit", "quit", "bye"]:
                 print(
-                    f'\n{Colors.CYAN}🎭 {orchestrator.persona.display_name}: "Farewell! Until next time!"{Colors.ENDC}'
+                    f'\n{Colors.CYAN}Farewell! Until next time!{Colors.ENDC}'
                 )
-                supervisor.shutdown(timeout=5.0)
+                if owned_server is not None:
+                    owned_server.stop()
                 break
 
-            if prompt.strip() == "/models":
-                try:
-                    models = orchestrator.llm.list_models()
-                    current = orchestrator.llm.current_model
-                    print("Installed models:")
-                    for m in models:
-                        marker = "*" if m == current else " "
-                        print(f"  {marker} {m}")
-                except Exception as e:
-                    print(f"{Colors.FAIL}Failed to list models: {e}{Colors.ENDC}")
-                continue
-
-            if prompt.strip().startswith("/model "):
-                target_model = prompt.strip()[len("/model "):].strip()
-                try:
-                    switched = orchestrator.llm.set_model(target_model)
-                    print(f"{Colors.GREEN}Switched model to '{switched}'.{Colors.ENDC}")
-                except Exception as e:
-                    print(f"{Colors.FAIL}Failed to switch model: {e}{Colors.ENDC}")
-                continue
-
-            if prompt.strip() == "/persona":
-                personas = orchestrator.persona_manager.list_personas()
-                current_p = orchestrator.persona.id
-                print("Available personas:")
-                for p_id in personas:
-                    marker = "*" if p_id == current_p else " "
-                    print(f"  {marker} {p_id}")
-                continue
-
-            if prompt.strip().startswith("/persona "):
-                target_p = prompt.strip()[len("/persona "):].strip()
-                try:
-                    pack = orchestrator.set_persona(target_p)
-                    print(
-                        f"{Colors.GREEN}Switched persona to '{pack.display_name}' ({pack.id}).{Colors.ENDC}"
-                    )
-                except Exception as e:
-                    print(f"{Colors.FAIL}Failed to switch persona: {e}{Colors.ENDC}")
-                continue
-
-            if prompt.strip() == "/clear":
-                removed = orchestrator.clear_conversation_history()
-                print(f"{Colors.GREEN}Cleared {removed} stored messages.{Colors.ENDC}")
-                continue
-
-            if prompt.strip() == "/history" or prompt.strip().startswith("/history "):
-                parts = prompt.strip().split(maxsplit=1)
-                n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 10
-                rows = orchestrator.conversation_store.history(limit=n)
-                for row in rows:
-                    print(f"[{row['origin']}] {row['role']}: {row['content']}")
-                continue
-
-            if prompt.strip() == "/export" or prompt.strip().startswith("/export "):
-                parts = prompt.strip().split(maxsplit=1)
-                out_path = parts[1].strip() if len(parts) > 1 else "conversation_export.json"
-                orchestrator.conversation_store.export_json(out_path)
-                print(f"{Colors.GREEN}Exported conversation history to {out_path}.{Colors.ENDC}")
-                continue
-
-            if prompt.strip() == "/memories":
-                mems = orchestrator.memory.list_memories()
-                if not mems:
-                    print("No stored user memories.")
-                for m in mems:
-                    src = (m.get("metadata") or {}).get("source", "unknown")
-                    print(f"  {m['id']} [{src}]: {m['text']}")
-                continue
-
-            if prompt.strip().startswith("/memories delete "):
-                doc_id = prompt.strip()[len("/memories delete "):].strip()
-                if orchestrator.memory.delete_memory(doc_id):
-                    print(f"{Colors.GREEN}Deleted memory {doc_id}.{Colors.ENDC}")
-                else:
-                    print(f"{Colors.FAIL}Failed to delete memory {doc_id}.{Colors.ENDC}")
-                continue
-
-            result = orchestrator.route_and_execute(prompt)
+            result = api_client.chat(prompt, on_confirm=_terminal_confirm)
+            if result.get("text"):
+                print(f"\n{Colors.CYAN}{result['text']}{Colors.ENDC}\n")
             print_guardrail_logs(result.get("logs", []))
 
         except KeyboardInterrupt:
             print(
                 f"\n\n{Colors.WARNING}KeyboardInterrupt detected. Shutting down cleanly...{Colors.ENDC}\n"
             )
-            supervisor.shutdown(timeout=5.0)
+            if owned_server is not None:
+                owned_server.stop()
             break
         except Exception as e:
             print(

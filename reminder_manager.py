@@ -40,8 +40,11 @@ class ReminderManager:
 
     def _save(self):
         try:
-            with open(self.reminders_file, "w", encoding="utf-8") as f:
+            os.makedirs(os.path.dirname(self.reminders_file), exist_ok=True)
+            tmp_path = f"{self.reminders_file}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(self.reminders, f, indent=2)
+            os.replace(tmp_path, self.reminders_file)
         except Exception as e:
             print(f"[ReminderManager] Failed to save reminders: {e}")
 

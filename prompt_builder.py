@@ -1,11 +1,12 @@
 """Layered prompt construction and unified Decision parsing."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import re
 from typing import Any, Optional
 
 from llm_provider import ChatResult
+from tool_registry import TrustLevel
 
 CORE_SAFETY_RULES = (
     "CORE SAFETY AND TOOL PROTOCOL:\n"
@@ -24,11 +25,18 @@ def neutralize_delimiters(text: str) -> str:
     return out
 
 
-def wrap_tool_result(tool_name: str, content: str) -> str:
-    """Wrap tool output in untrusted delimiters after neutralizing look-alikes."""
+def wrap_tool_result(
+    tool_name: str,
+    content: str,
+    trust_level: TrustLevel | str = TrustLevel.UNTRUSTED,
+) -> str:
+    """Wrap tool output in trust-labeled delimiters after neutralizing look-alikes."""
     safe_name = re.sub(r'["<>]', "", str(tool_name))
+    trust_str = trust_level.value if isinstance(trust_level, TrustLevel) else str(trust_level)
+    if trust_str not in (TrustLevel.TRUSTED.value, TrustLevel.UNTRUSTED.value):
+        trust_str = TrustLevel.UNTRUSTED.value
     safe_content = neutralize_delimiters(content)
-    return f'<tool_result name="{safe_name}" trust="untrusted">\n{safe_content}\n</tool_result>'
+    return f'<tool_result name="{safe_name}" trust="{trust_str}">\n{safe_content}\n</tool_result>'
 
 JSON_TOOL_PROTOCOL = (
     "Available tools:\n{tool_menu}\n\n"
@@ -46,6 +54,7 @@ class Decision:
     tool: str = ""
     args: Any = None
     text: str = ""
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
 def build_system_prompt(
@@ -113,20 +122,32 @@ def build_messages(
     return messages
 
 
+def _parse_single_call_args(raw_args: Any) -> Any:
+    if isinstance(raw_args, str):
+        try:
+            return json.loads(raw_args)
+        except ValueError:
+            return raw_args
+    return raw_args
+
+
 def parse_decision(result: ChatResult) -> Decision:
-    """Turn a ChatResult (native tool_calls or JSON/text) into one Decision."""
+    """Turn a ChatResult (native tool_calls or JSON/text) into a Decision."""
     if result.tool_calls:
-        first = result.tool_calls[0]
-        args = first.get("arguments", {})
-        if isinstance(args, str):
-            try:
-                args = json.loads(args)
-            except ValueError:
-                pass
+        parsed_calls: list[dict[str, Any]] = []
+        for tc in result.tool_calls:
+            parsed_calls.append(
+                {
+                    "name": str(tc.get("name", "")),
+                    "args": _parse_single_call_args(tc.get("arguments", {})),
+                }
+            )
+        first = parsed_calls[0]
         return Decision(
             kind="tool",
-            tool=str(first.get("name", "")),
-            args=args,
+            tool=first["name"],
+            args=first["args"],
+            tool_calls=parsed_calls,
         )
 
     raw = (result.text or "").strip()
@@ -138,17 +159,43 @@ def parse_decision(result: ChatResult) -> Decision:
     if fence_match:
         cleaned = fence_match.group(1).strip()
 
-    if cleaned.startswith("{"):
+    if cleaned.startswith("{") or cleaned.startswith("["):
         try:
             data = json.loads(cleaned)
         except ValueError:
             return Decision(kind="malformed", text=raw)
+        if isinstance(data, list) and data and all(isinstance(x, dict) and "tool" in x for x in data):
+            parsed_calls = [
+                {"name": str(x["tool"]), "args": x.get("args", {})}
+                for x in data
+            ]
+            return Decision(
+                kind="tool",
+                tool=parsed_calls[0]["name"],
+                args=parsed_calls[0]["args"],
+                tool_calls=parsed_calls,
+            )
         if isinstance(data, dict):
+            if "tools" in data and isinstance(data["tools"], list) and data["tools"]:
+                parsed_calls = [
+                    {"name": str(x.get("tool", "")), "args": x.get("args", {})}
+                    for x in data["tools"]
+                    if isinstance(x, dict) and "tool" in x
+                ]
+                if parsed_calls:
+                    return Decision(
+                        kind="tool",
+                        tool=parsed_calls[0]["name"],
+                        args=parsed_calls[0]["args"],
+                        tool_calls=parsed_calls,
+                    )
             if "tool" in data:
+                call = {"name": str(data["tool"]), "args": data.get("args", {})}
                 return Decision(
                     kind="tool",
-                    tool=str(data["tool"]),
-                    args=data.get("args", {}),
+                    tool=call["name"],
+                    args=call["args"],
+                    tool_calls=[call],
                 )
             if "answer" in data:
                 return Decision(kind="answer", text=str(data["answer"]))

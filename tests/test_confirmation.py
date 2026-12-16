@@ -346,7 +346,6 @@ def test_confirmation_module_does_not_import_pyqt5():
 
 def test_worker_stale_approval_does_not_authorize_timed_out_request():
     """Request A approved then Request B times out -> B MUST return False."""
-    pytest.importorskip("PyQt5")
     ui_desktop = _import_ui_desktop_headless()
     worker = ui_desktop.FurinaWorker()
 

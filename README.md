@@ -34,18 +34,21 @@ python download_models.py
 
 ## 3. Running
 
-- **Terminal mode:** `python run_terminal.py`
-- **Desktop orb GUI:** `python ui_desktop.py`
+- **Local core daemon:** `python furinaos.py serve` (listens on `127.0.0.1:8765` with bearer token in `<data_dir>/daemon.token`)
+- **Terminal mode:** `python run_terminal.py` (connects to the running daemon or starts one automatically)
+- **Desktop orb GUI:** `python ui_desktop.py` (connects to the same daemon)
+- **Project & model CLI:**
+  - `python furinaos.py project add <path> [--name ...] [--test-cmd "..."]`
+  - `python furinaos.py fetch-models` (requires `network.mode` != `offline`)
+  - `python furinaos.py re-embed`
 
-### Runtime Commands (Terminal)
-- `/models` — list installed Ollama models
-- `/model <name>` — switch and persist the active model (also `"switch model to <name>"`)
-- `/persona` / `/persona <id>` — list or switch persona packs
-- `/history [N]` — show recent stored messages
-- `/clear` — clear stored conversation history
-- `/export [path]` — export conversation history to JSON
+### Runtime Commands
+- `/help` — list available slash commands
+- `/models` / `/model <name>` — list or switch the active model
+- `/personas` / `/persona <id>` — list or switch persona packs
+- `/remember <fact>` — store a `user_stated` long-term memory
 - `/memories` / `/memories delete <id>` — list or delete stored user memories
-- `/reindex` — incrementally re-index `knowledge/` into ChromaDB
+- `/export [path]` — export conversation history to JSON
 - `exit` / `quit` / `bye` — clean shutdown
 
 ## 4. Personas & User Profile
@@ -56,7 +59,7 @@ python download_models.py
 
 ## 5. Data Directory
 
-By default, FurinaOS stores mutable user data (`conversations.db`, `settings.json`, `memory_db/`, `models/`, `profile.yaml`) in an OS-specific data directory:
+By default, FurinaOS stores per-user mutable data under `<data_dir>/users/<id>/` (`conversations.db`, `settings.json`, `memory/`, `reminders.json`, `profile.yaml`):
 - **Windows:** `%APPDATA%\FurinaOS`
 - **macOS:** `~/Library/Application Support/FurinaOS`
 - **Linux:** `$XDG_DATA_HOME/furinaos` or `~/.local/share/furinaos`
@@ -68,13 +71,16 @@ Override with `FURINAOS_HOME=/path/to/dir`.
 ```bash
 docker compose up --build
 ```
-`docker-compose.yml` mounts `./knowledge`, `./memory_db`, and Kokoro model files, and includes `extra_hosts: ["host.docker.internal:host-gateway"]` so containers can reach the host's Ollama server on Windows, macOS, and Linux.
+`docker-compose.yml` mounts a single persistent volume at `FURINAOS_HOME=/data/furinaos` and includes `extra_hosts: ["host.docker.internal:host-gateway"]` so containers can reach the host's Ollama server. On native Linux hosts that need ALSA audio passthrough, use:
+```bash
+docker compose -f docker-compose.yml -f docker-compose.audio.yml up --build
+```
 
-## 7. Privacy
+## 7. Security & Privacy
 
-- **Local by default:** LLM inference (Ollama), STT (Faster-Whisper), TTS (Kokoro), conversation history (SQLite), and RAG memory (ChromaDB) all run locally.
-- **External network tools:** `web_search` (DuckDuckGo / local SearXNG), `weather` (`wttr.in`), `watch_youtube`, and `push_github` contact external services when invoked.
-- **Redaction:** `PIIRedactor` and `RedactingFilter` scrub emails, phone numbers, credit cards, and API/GitHub/AWS/Slack tokens from logs and stored history.
+- **Taint-aware policy:** See [docs/SECURITY.md](docs/SECURITY.md) for the full tool security matrix. External/untrusted tool outputs taint the turn, blocking exfiltration primitives (`open_url`, `push_github`, `execute`, model-inferred `remember`) and escalating other writes to explicit confirmation.
+- **Offline mode:** Set `network.mode: offline` in `config.yaml` to block all outbound HTTP via `EgressGate` and use deterministic local embeddings (`local-hash-384`).
+- **Egress-only PII redaction:** Local models (`is_local: true`) receive raw user text; `PIIRedactor` scrubs emails, phone numbers, credit cards, and API/GitHub/AWS/Slack tokens from logs, stored history, and any non-local provider (`is_local: false`).
 
 ## 8. Troubleshooting
 

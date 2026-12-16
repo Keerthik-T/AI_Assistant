@@ -11,7 +11,7 @@ from llm_provider import (
     LLMProvider,
     ModelNotFoundError,
 )
-from ollama_provider import OllamaProvider
+from providers.registry import ProviderRegistry, get_provider_registry
 from settings_store import SettingsStore
 
 logger = logging.getLogger("furinaos")
@@ -61,6 +61,7 @@ class LLMEngine:
         cfg: Optional[dict] = None,
         provider: Optional[LLMProvider] = None,
         settings: Optional[SettingsStore] = None,
+        registry: Optional[ProviderRegistry] = None,
     ) -> None:
         full_cfg = cfg or get_config()
         llm_cfg = full_cfg["llm"]
@@ -68,6 +69,7 @@ class LLMEngine:
         self._lock = threading.Lock()
         self._settings = settings or SettingsStore()
         self._capabilities_cache: dict[str, set[str]] = {}
+        self._registry = registry or get_provider_registry()
 
         saved_model = self._settings.get("model")
         self._current_model = str(
@@ -80,19 +82,11 @@ class LLMEngine:
 
         if provider is not None:
             self.provider = provider
-        elif llm_cfg.get("provider", "ollama") == "mock":
-            self.provider = _ExplicitMockProvider(self._current_model)
         else:
-            ollama_cfg = llm_cfg.get("ollama", {})
-            self.provider = OllamaProvider(
-                host=ollama_cfg.get("host", ""),
-                connect_timeout=ollama_cfg.get("connect_timeout", 3),
-                read_timeout=ollama_cfg.get("read_timeout", 120),
-                keep_alive=ollama_cfg.get("keep_alive", "10m"),
-                num_ctx=ollama_cfg.get("num_ctx", 4096),
-                temperature=self.temperature,
-                default_model=self._current_model,
-            )
+            provider_id = str(llm_cfg.get("provider", "ollama"))
+            merged_llm_cfg = dict(llm_cfg)
+            merged_llm_cfg["model"] = self._current_model
+            self.provider = self._registry.create(provider_id, merged_llm_cfg)
 
     @property
     def current_model(self) -> str:
@@ -163,6 +157,10 @@ class LLMEngine:
         logger.info("Switched active LLM model from '%s' to '%s'", previous, target)
         return target
 
+    @property
+    def is_local(self) -> bool:
+        return bool(getattr(self.provider, "is_local", True))
+
     def chat(
         self,
         messages: list[dict[str, Any]],
@@ -174,4 +172,18 @@ class LLMEngine:
         merged_opts = dict(options or {})
         merged_opts.setdefault("model", active_model)
         merged_opts.setdefault("temperature", self.temperature)
-        return self.provider.chat(messages, tools=tools, options=merged_opts)
+        outbound_messages = messages
+        if not self.is_local:
+            from guardrails import PIIRedactor
+
+            redactor = PIIRedactor()
+            outbound_messages = [
+                {
+                    **m,
+                    "content": redactor.redact(str(m.get("content", "")))["text"]
+                    if isinstance(m.get("content"), str)
+                    else m.get("content"),
+                }
+                for m in messages
+            ]
+        return self.provider.chat(outbound_messages, tools=tools, options=merged_opts)

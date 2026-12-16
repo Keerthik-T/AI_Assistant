@@ -51,42 +51,42 @@ def build_power_command(
 
 class AgentTools:
     def __init__(
-        self, confirm_callback=None, memory_manager=None, reminder_manager=None
+        self,
+        confirm_callback=None,
+        memory_manager=None,
+        reminder_manager=None,
+        cfg=None,
+        egress_gate=None,
     ):
         # We lazily import guardrails to avoid circular imports if needed
         self.guardrails = None
         self.confirm_callback = confirm_callback
         self.memory_manager = memory_manager
         self.reminder_manager = reminder_manager
+        from core.egress import EgressGate
+
+        self.egress_gate = egress_gate or EgressGate.from_config(cfg)
 
     def set_confirm_callback(self, callback):
         self.confirm_callback = callback
         if hasattr(self, "_policy") and self._policy is not None:
             self._policy.confirm_callback = callback
 
-    def _ask_confirmation(self, title: str, prompt_msg: str) -> bool:
-        if self.confirm_callback is not None:
-            return bool(self.confirm_callback(title, prompt_msg))
-        print(f"\n[SECURITY ALERT] {prompt_msg}")
-        try:
-            response = input("Allow? [Y/N]: ").strip().lower()
-        except EOFError:
-            response = "n"
-        return response in ["y", "yes"]
-
     def web_search(self, query: str, max_results: int = 3) -> str:
         """
         Runs a web search. First tries a local SearXNG node (http://localhost:8080/search),
         then falls back to a keyless DuckDuckGo HTML scraper.
         """
+        if not self.egress_gate.is_online_allowed(purpose="web_search"):
+            return "Blocked by offline mode (network.mode=offline): web_search is disabled."
         print(f"Running web search for query: '{query}'...")
         results = []
 
         # 1. Try local SearXNG node
         searxng_url = "http://localhost:8080/search"
         try:
-            response = requests.get(
-                searxng_url, params={"q": query, "format": "json"}, timeout=3
+            response = self.egress_gate.get(
+                searxng_url, purpose="web_search_searxng", params={"q": query, "format": "json"}, timeout=3
             )
             if response.status_code == 200:
                 data = response.json()
@@ -211,8 +211,22 @@ class AgentTools:
             return "Error: FURINAOS_GITHUB_TOKEN environment variable is required to push."
 
         import base64
+        import re
 
-        url = f"https://api.github.com/repos/{repo}/contents/{filepath}"
+        repo_clean = str(repo or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo_clean):
+            return "Error: Invalid GitHub repository format; expected 'owner/repo'."
+
+        path_clean = str(filepath or "").strip().replace("\\", "/")
+        if (
+            not path_clean
+            or path_clean.startswith("/")
+            or any(part in ("", ".", "..") for part in path_clean.split("/"))
+            or any(ch in path_clean for ch in ("?", "#"))
+        ):
+            return "Error: Invalid repository filepath; must be a clean relative path."
+
+        url = f"https://api.github.com/repos/{repo_clean}/contents/{path_clean}"
         headers = {
             "Authorization": f"token {token}",
             "Accept": "application/vnd.github.v3+json",
@@ -220,7 +234,7 @@ class AgentTools:
 
         # Check if file exists to get its SHA for updating
         sha = None
-        get_response = requests.get(url, headers=headers)
+        get_response = self.egress_gate.get(url, purpose="push_github", headers=headers, timeout=15)
         if get_response.status_code == 200:
             sha = get_response.json().get("sha")
 
@@ -230,17 +244,19 @@ class AgentTools:
         if sha:
             payload["sha"] = sha
 
-        put_response = requests.put(url, headers=headers, json=payload)
+        put_response = self.egress_gate.put(url, purpose="push_github", headers=headers, json=payload, timeout=15)
         if put_response.status_code in [200, 201]:
-            return f"Successfully pushed '{filepath}' to '{repo}'."
+            return f"Successfully pushed '{path_clean}' to '{repo_clean}'."
         else:
             return f"Failed to push to GitHub. Status Code {put_response.status_code}: {put_response.text}"
 
     def get_weather(self, location: str = "") -> str:
         """Fetches the current weather using the keyless wttr.in API."""
+        if not self.egress_gate.is_online_allowed(purpose="weather", url="https://wttr.in"):
+            return "Blocked by offline mode (network.mode=offline): weather is disabled."
         try:
             url = f"https://wttr.in/{location}?format=3"
-            response = requests.get(url, timeout=5)
+            response = self.egress_gate.get(url, purpose="weather", timeout=5)
             if response.status_code == 200:
                 weather_data = response.text.strip()
                 if not weather_data:
@@ -374,6 +390,8 @@ class AgentTools:
             return f"Failed to post to LinkedIn: {e}"
 
     def watch_youtube(self, url: str) -> str:
+        if not self.egress_gate.is_online_allowed(purpose="watch_youtube", url=url):
+            return "Blocked by offline mode (network.mode=offline): watch_youtube is disabled."
         try:
             video_id = ""
             if "v=" in url:
@@ -425,10 +443,12 @@ class AgentTools:
         except Exception as e:
             return f"Failed to open URL: {e}"
 
-    def remember(self, fact: str, category: str = "general") -> str:
+    def remember(
+        self, fact: str, category: str = "general", source: str = "model_inferred"
+    ) -> str:
         if not self.memory_manager:
             return "Memory manager is not initialized."
-        return self.memory_manager.remember(fact, category=category)
+        return self.memory_manager.remember(fact, category=category, source=source)
 
     def recall(self, query: str) -> str:
         if not self.memory_manager:
@@ -474,21 +494,6 @@ def build_tool_registry(
 
     def _handle_execute(args):
         raw_cmd = coerce_arg(args, "command")
-        if guardrails is not None and getattr(guardrails, "toggles", {}).get(
-            "command_whitelist", True
-        ):
-            cmd_parts = shlex.split(raw_cmd) if raw_cmd.strip() else []
-            if cmd_parts:
-                cmd_name = cmd_parts[0].lower().strip()
-                if (
-                    cmd_name in guardrails.command_guard.whitelist
-                    and guardrails.command_guard.whitelist[cmd_name] is None
-                ):
-                    reason = (
-                        f"Command '{cmd_parts[0]}' is explicitly blocked for OS security."
-                    )
-                    guardrails.log_event("COMMAND_EXECUTION", "BLOCKED", reason)
-                    return "pc_control", f"Command execution blocked: {reason}"
         return "pc_control", tools.execute_arbitrary_command(raw_cmd)
 
     def _handle_push_github(args):
@@ -510,12 +515,34 @@ def build_tool_registry(
         msg = coerce_arg(args, "commit_msg", 3, "Update via FurinaOS")
         return "push_github", tools.push_github(repo, filepath, content, msg)
 
+    def _validate_read_file(args, active_policy):
+        filepath = coerce_arg(args, "filepath", 0, "")
+        if active_policy is not None and active_policy._is_path_allowed(filepath):
+            return ("ALLOW", "Inside allowed_dirs")
+        return ("ASK", "Outside allowed_dirs")
+
+    def _validate_manage_processes(args, active_policy):
+        action = coerce_arg(args, "action", 0, "list").strip().lower()
+        proc_name = coerce_arg(args, "name", 1, "").strip()
+        if action == "kill":
+            if not proc_name:
+                return ("DENY", "Denied: manage_processes kill requires an exact process name.")
+            return ("ASK", "Process termination requires confirmation")
+        return ("ALLOW", "Read-only process listing")
+
     specs = [
         ToolSpec(
             name="web_search",
             description="Search the web for information.",
-            params_schema={"query": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "Search query"}},
+                "required": ["query"],
+            },
             risk="SAFE",
+            reads_external=True,
+            egress="network",
+            non_user_allowed=True,
             handler=lambda args: ("web_search", tools.web_search(coerce_arg(args, "query"))),
             prompt_hint='{"query": "..."}',
         ),
@@ -523,16 +550,29 @@ def build_tool_registry(
             name="get_system_metrics",
             aliases=("metrics",),
             description="Get CPU, RAM, and disk metrics.",
-            params_schema={},
+            params_schema={"type": "object", "properties": {}, "required": []},
             risk="SAFE",
+            non_user_allowed=True,
             handler=lambda args: ("pc_metrics", tools.get_system_metrics()),
             prompt_hint="{}",
         ),
         ToolSpec(
             name="weather",
             description="Get weather for a location.",
-            params_schema={"location": f"city or empty for {default_location}"},
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "location": {
+                        "type": "string",
+                        "description": f"city or empty for {default_location}",
+                    }
+                },
+                "required": [],
+            },
             risk="SAFE",
+            reads_external=True,
+            egress="network",
+            non_user_allowed=True,
             handler=lambda args: (
                 "weather",
                 tools.get_weather(coerce_arg(args, "location") or default_location),
@@ -542,74 +582,134 @@ def build_tool_registry(
         ToolSpec(
             name="read_file",
             description="Read a file from disk.",
-            params_schema={"filepath": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"filepath": {"type": "string", "description": "Path to file"}},
+                "required": ["filepath"],
+            },
             risk="SENSITIVE",
+            reads_external=True,
+            arg_validator=_validate_read_file,
             handler=lambda args: ("read_file", tools.read_file(coerce_arg(args, "filepath"))),
             prompt_hint='{"filepath": "..."}',
         ),
         ToolSpec(
             name="write_file",
             description="Write content to a file.",
-            params_schema={"filepath": "...", "content": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "filepath": {"type": "string", "description": "Target file path"},
+                    "content": {"type": "string", "description": "Text content to write"},
+                },
+                "required": ["filepath", "content"],
+            },
             risk="WRITE",
+            requires_confirm=True,
             handler=_handle_write_file,
             prompt_hint='{"filepath": "...", "content": "..."}',
         ),
         ToolSpec(
             name="execute",
             description="Execute an OS command.",
-            params_schema={"command": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"command": {"type": "string", "description": "Shell command"}},
+                "required": ["command"],
+            },
             risk="DESTRUCTIVE",
+            requires_confirm=True,
+            tainted_deny=True,
             handler=_handle_execute,
             prompt_hint='{"command": "..."}',
         ),
         ToolSpec(
             name="open_url",
             description="Open a URL in the default browser.",
-            params_schema={"url": "https://..."},
+            params_schema={
+                "type": "object",
+                "properties": {"url": {"type": "string", "description": "URL to open"}},
+                "required": ["url"],
+            },
             risk="WRITE",
+            egress="browser",
+            tainted_deny=True,
             handler=lambda args: ("browser", tools.open_url(coerce_arg(args, "url"))),
             prompt_hint='{"url": "https://..."}',
         ),
         ToolSpec(
             name="clipboard_read",
             description="Read text from the system clipboard.",
-            params_schema={},
+            params_schema={"type": "object", "properties": {}, "required": []},
             risk="SENSITIVE",
+            reads_external=True,
+            requires_confirm=True,
             handler=lambda args: ("clipboard", tools.clipboard_read()),
             prompt_hint="{}",
         ),
         ToolSpec(
             name="clipboard_write",
             description="Write text to the system clipboard.",
-            params_schema={"text": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"text": {"type": "string", "description": "Text to copy"}},
+                "required": ["text"],
+            },
             risk="WRITE",
+            egress="clipboard",
             handler=lambda args: ("clipboard", tools.clipboard_write(coerce_arg(args, "text"))),
             prompt_hint='{"text": "..."}',
         ),
         ToolSpec(
             name="remember",
             description="Store a long-term memory fact.",
-            params_schema={"fact": "...", "category": "preference|project|personal"},
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "fact": {"type": "string", "description": "Fact to remember"},
+                    "category": {
+                        "type": "string",
+                        "description": "preference|project|personal|general",
+                    },
+                },
+                "required": ["fact"],
+            },
             risk="WRITE",
+            tainted_behavior="deny_unless_user_stated",
             handler=lambda args: (
                 "memory",
-                tools.remember(coerce_arg(args, "fact", 0), coerce_arg(args, "category", 1, "general")),
+                tools.remember(
+                    coerce_arg(args, "fact", 0),
+                    coerce_arg(args, "category", 1, "general"),
+                    source="model_inferred",
+                ),
             ),
             prompt_hint='{"fact": "...", "category": "preference|project|personal"}',
         ),
         ToolSpec(
             name="recall",
             description="Recall long-term memories.",
-            params_schema={"query": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "Search query"}},
+                "required": ["query"],
+            },
             risk="SAFE",
+            non_user_allowed=True,
             handler=lambda args: ("memory", tools.recall(coerce_arg(args, "query"))),
             prompt_hint='{"query": "..."}',
         ),
         ToolSpec(
             name="set_reminder",
             description="Schedule a reminder.",
-            params_schema={"message": "...", "delay_minutes": 5},
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "description": "Reminder message"},
+                    "delay_minutes": {"type": "number", "description": "Delay in minutes"},
+                },
+                "required": ["message"],
+            },
             risk="WRITE",
             handler=lambda args: (
                 "reminder",
@@ -623,15 +723,20 @@ def build_tool_registry(
         ToolSpec(
             name="list_reminders",
             description="List pending reminders.",
-            params_schema={},
+            params_schema={"type": "object", "properties": {}, "required": []},
             risk="SAFE",
+            non_user_allowed=True,
             handler=lambda args: ("reminder", tools.list_reminders()),
             prompt_hint="{}",
         ),
         ToolSpec(
             name="cancel_reminder",
             description="Cancel a reminder by ID.",
-            params_schema={"reminder_id": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"reminder_id": {"type": "string", "description": "Reminder ID"}},
+                "required": ["reminder_id"],
+            },
             risk="WRITE",
             handler=lambda args: ("reminder", tools.cancel_reminder(coerce_arg(args, "reminder_id"))),
             prompt_hint='{"reminder_id": "..."}',
@@ -640,7 +745,16 @@ def build_tool_registry(
             name="media_control",
             aliases=("media",),
             description="Control system media playback.",
-            params_schema={"action": "playpause|next|prev|mute|up|down"},
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "description": "playpause|next|prev|mute|up|down",
+                    }
+                },
+                "required": ["action"],
+            },
             risk="WRITE",
             handler=lambda args: ("media", tools.media_control(coerce_arg(args, "action"))),
             prompt_hint='{"action": "playpause|next|prev|mute|up|down"}',
@@ -649,8 +763,9 @@ def build_tool_registry(
             name="take_screenshot",
             aliases=("screenshot",),
             description="Capture a screenshot.",
-            params_schema={},
+            params_schema={"type": "object", "properties": {}, "required": []},
             risk="SENSITIVE",
+            requires_confirm=True,
             handler=lambda args: ("screenshot", tools.take_screenshot()),
             prompt_hint="{}",
         ),
@@ -658,7 +773,7 @@ def build_tool_registry(
             name="network_scan",
             aliases=("network",),
             description="Inspect local network interfaces.",
-            params_schema={},
+            params_schema={"type": "object", "properties": {}, "required": []},
             risk="SENSITIVE",
             handler=lambda args: ("network", tools.network_scan()),
             prompt_hint="{}",
@@ -667,8 +782,16 @@ def build_tool_registry(
             name="manage_processes",
             aliases=("process",),
             description="List or kill OS processes.",
-            params_schema={"action": "list|kill", "name": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "description": "list|kill"},
+                    "name": {"type": "string", "description": "Exact process name"},
+                },
+                "required": ["action"],
+            },
             risk="DESTRUCTIVE",
+            arg_validator=_validate_manage_processes,
             handler=lambda args: (
                 "process",
                 tools.manage_processes(
@@ -682,24 +805,39 @@ def build_tool_registry(
             name="system_power",
             aliases=("power",),
             description="Lock, sleep, or restart the system.",
-            params_schema={"action": "lock|sleep|restart"},
+            params_schema={
+                "type": "object",
+                "properties": {"action": {"type": "string", "description": "lock|sleep|restart"}},
+                "required": ["action"],
+            },
             risk="DESTRUCTIVE",
+            requires_confirm=True,
             handler=lambda args: ("power", tools.system_power(coerce_arg(args, "action"))),
             prompt_hint='{"action": "lock|sleep|restart"}',
         ),
         ToolSpec(
             name="create_folder",
             description="Create a folder on disk.",
-            params_schema={"path": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Folder path"}},
+                "required": ["path"],
+            },
             risk="WRITE",
+            requires_confirm=True,
             handler=lambda args: ("os", tools.create_folder(coerce_arg(args, "path"))),
             prompt_hint='{"path": "..."}',
         ),
         ToolSpec(
             name="delete_item",
             description="Move a file or folder to trash.",
-            params_schema={"path": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Path to delete"}},
+                "required": ["path"],
+            },
             risk="DESTRUCTIVE",
+            requires_confirm=True,
             handler=lambda args: ("os", tools.delete_item(coerce_arg(args, "path"))),
             prompt_hint='{"path": "..."}',
         ),
@@ -707,7 +845,11 @@ def build_tool_registry(
             name="spotify_play",
             aliases=("spotify",),
             description="Play a track or query on Spotify.",
-            params_schema={"query": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "Track or artist"}},
+                "required": ["query"],
+            },
             risk="WRITE",
             handler=lambda args: ("spotify", tools.spotify_play(coerce_arg(args, "query"))),
             prompt_hint='{"query": "..."}',
@@ -716,8 +858,13 @@ def build_tool_registry(
             name="post_linkedin",
             aliases=("linkedin",),
             description="Open LinkedIn share draft.",
-            params_schema={"content": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"content": {"type": "string", "description": "Post content"}},
+                "required": ["content"],
+            },
             risk="WRITE",
+            egress="browser",
             handler=lambda args: ("linkedin", tools.post_linkedin(coerce_arg(args, "content"))),
             prompt_hint='{"content": "..."}',
         ),
@@ -725,8 +872,14 @@ def build_tool_registry(
             name="watch_youtube",
             aliases=("youtube",),
             description="Watch or summarize a YouTube video.",
-            params_schema={"url": "..."},
+            params_schema={
+                "type": "object",
+                "properties": {"url": {"type": "string", "description": "YouTube URL"}},
+                "required": ["url"],
+            },
             risk="SAFE",
+            reads_external=True,
+            egress="network",
             handler=lambda args: ("youtube", tools.watch_youtube(coerce_arg(args, "url"))),
             prompt_hint='{"url": "..."}',
         ),
@@ -734,12 +887,19 @@ def build_tool_registry(
             name="push_github",
             description="Push a file to a GitHub repository.",
             params_schema={
-                "repo": "user/repo",
-                "filepath": "...",
-                "content": "...",
-                "commit_msg": "...",
+                "type": "object",
+                "properties": {
+                    "repo": {"type": "string", "description": "owner/repo"},
+                    "filepath": {"type": "string", "description": "Relative repository filepath"},
+                    "content": {"type": "string", "description": "File content"},
+                    "commit_msg": {"type": "string", "description": "Commit message"},
+                },
+                "required": ["repo", "filepath", "content"],
             },
             risk="DESTRUCTIVE",
+            requires_confirm=True,
+            tainted_deny=True,
+            egress="network",
             handler=_handle_push_github,
             prompt_hint='{"repo": "user/repo", "filepath": "...", "content": "...", "commit_msg": "..."}',
         ),

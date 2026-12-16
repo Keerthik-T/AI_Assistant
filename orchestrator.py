@@ -33,7 +33,7 @@ class FurinaOrchestrator:
         self.cfg = cfg or get_config()
         self.max_agent_steps = int(self.cfg["llm"].get("max_agent_steps", 5))
         self.default_location = self.cfg["assistant"].get(
-            "location", "Salem, Tamil Nadu"
+            "location", ""
         )
         self.persona_manager = PersonaManager()
         self.persona = self.persona_manager.load_active()
@@ -302,9 +302,13 @@ class FurinaOrchestrator:
         return self.tool_registry
 
     def _dispatch_tool(
-        self, tool_name: str, args, origin: str = "user"
+        self, tool_name: str, args, origin: str = "user", tainted: bool = False
     ) -> tuple[str, str]:
-        return self._get_tool_registry().dispatch(tool_name, args, origin=origin)
+        registry = self._get_tool_registry()
+        try:
+            return registry.dispatch(tool_name, args, origin=origin, tainted=tainted)
+        except TypeError:
+            return registry.dispatch(tool_name, args, origin=origin)
 
     def _active_persona(self) -> PersonaPack:
         if hasattr(self, "persona") and self.persona is not None:
@@ -424,6 +428,17 @@ class FurinaOrchestrator:
                         "risk_score": 0,
                     }
 
+            if origin == "user" and prompt.strip().startswith("/remember "):
+                fact = prompt.strip()[len("/remember ") :].strip()
+                msg = self.memory.remember(fact, source="user_stated")
+                return {
+                    "route": "memory",
+                    "text": msg,
+                    "voice_status": False,
+                    "logs": self.guardrails.security_logs,
+                    "risk_score": 0,
+                }
+
             # 1. Input Guardrails
             input_result = self.guardrails.process_input(prompt)
             processed_prompt = input_result["processed_text"]
@@ -455,6 +470,7 @@ class FurinaOrchestrator:
             route = "chat"
             tool_messages = []
             final_response = ""
+            turn_tainted = False
             registry = self._get_tool_registry()
             use_native = (
                 hasattr(self.llm, "resolve_tool_mode")
@@ -514,66 +530,87 @@ class FurinaOrchestrator:
                             break
 
                     if decision.kind == "tool":
-                        tool_name = decision.tool
-                        tool_args = decision.args
-                        if isinstance(tool_args, dict):
-                            arg_count = len(tool_args)
-                            arg_lengths = {
-                                k: len(str(v)) for k, v in tool_args.items()
-                            }
-                        elif isinstance(tool_args, (list, tuple)):
-                            arg_count = len(tool_args)
-                            arg_lengths = [len(str(v)) for v in tool_args]
-                        elif tool_args in (None, ""):
-                            arg_count = 0
-                            arg_lengths = []
-                        else:
-                            arg_count = 1
-                            arg_lengths = [len(str(tool_args))]
-                        self.guardrails.log_event(
-                            "AGENT_LOOP",
-                            "TOOL_CALL",
-                            f"Step {step + 1}: {tool_name} (arg_count={arg_count}, arg_lengths={arg_lengths})",
-                        )
-                        sec_logger = logging.getLogger("furinaos")
-                        if sec_logger.isEnabledFor(logging.DEBUG):
-                            redacted_args = self.guardrails.pii_redactor.redact(
-                                repr(tool_args)
-                            )["text"]
-                            sec_logger.debug(
-                                "Step %s tool=%s redacted_args=%s",
-                                step + 1,
-                                tool_name,
-                                redacted_args,
-                            )
-                        route, tool_output = self._dispatch_tool(
-                            tool_name, tool_args, origin=origin
-                        )
-                        truncated_obs = (
-                            tool_output[:2000] + "... [TRUNCATED]"
-                            if len(tool_output) > 2000
-                            else tool_output
-                        )
-                        assistant_msg = {"role": "assistant", "content": result.text}
+                        calls = decision.tool_calls or [
+                            {"name": decision.tool, "args": decision.args}
+                        ]
+                        assistant_msg: dict = {"role": "assistant", "content": result.text}
                         if result.tool_calls:
                             assistant_msg["tool_calls"] = [
                                 {
                                     "function": {
-                                        "name": tool_name,
-                                        "arguments": tool_args
-                                        if isinstance(tool_args, dict)
-                                        else {"value": tool_args},
+                                        "name": c["name"],
+                                        "arguments": c["args"]
+                                        if isinstance(c["args"], dict)
+                                        else {"value": c["args"]},
                                     }
                                 }
+                                for c in calls
                             ]
                         tool_messages.append(assistant_msg)
-                        tool_messages.append(
-                            {
-                                "role": "tool",
-                                "name": tool_name,
-                                "content": wrap_tool_result(tool_name, truncated_obs),
-                            }
-                        )
+
+                        for call in calls:
+                            tool_name = call["name"]
+                            tool_args = call["args"]
+                            if isinstance(tool_args, dict):
+                                arg_count = len(tool_args)
+                                arg_lengths = {
+                                    k: len(str(v)) for k, v in tool_args.items()
+                                }
+                            elif isinstance(tool_args, (list, tuple)):
+                                arg_count = len(tool_args)
+                                arg_lengths = [len(str(v)) for v in tool_args]
+                            elif tool_args in (None, ""):
+                                arg_count = 0
+                                arg_lengths = []
+                            else:
+                                arg_count = 1
+                                arg_lengths = [len(str(tool_args))]
+                            self.guardrails.log_event(
+                                "AGENT_LOOP",
+                                "TOOL_CALL",
+                                f"Step {step + 1}: {tool_name} (arg_count={arg_count}, arg_lengths={arg_lengths})",
+                            )
+                            sec_logger = logging.getLogger("furinaos")
+                            if sec_logger.isEnabledFor(logging.DEBUG):
+                                redacted_args = self.guardrails.pii_redactor.redact(
+                                    repr(tool_args)
+                                )["text"]
+                                sec_logger.debug(
+                                    "Step %s tool=%s redacted_args=%s",
+                                    step + 1,
+                                    tool_name,
+                                    redacted_args,
+                                )
+                            spec = registry.resolve(tool_name)
+                            route, tool_output = self._dispatch_tool(
+                                tool_name, tool_args, origin=origin, tainted=turn_tainted
+                            )
+                            trust_level = (
+                                spec.trust_level if spec is not None else "untrusted"
+                            )
+                            if spec is not None and spec.reads_external and not turn_tainted:
+                                turn_tainted = True
+                                self.guardrails.log_event(
+                                    "TRUST",
+                                    "TAINTED",
+                                    f"Turn marked tainted after external tool '{spec.name}'.",
+                                )
+                            truncated_obs = (
+                                tool_output[:2000] + "... [TRUNCATED]"
+                                if len(tool_output) > 2000
+                                else tool_output
+                            )
+                            tool_messages.append(
+                                {
+                                    "role": "tool",
+                                    "name": tool_name,
+                                    "content": wrap_tool_result(
+                                        tool_name,
+                                        truncated_obs,
+                                        trust_level=trust_level,
+                                    ),
+                                }
+                            )
                         continue
 
                     if decision.kind == "answer":

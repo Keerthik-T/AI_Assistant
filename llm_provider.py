@@ -49,6 +49,8 @@ class HealthStatus:
 class LLMProvider(ABC):
     """Abstract interface for LLM backends."""
 
+    is_local: bool = True
+
     @abstractmethod
     def chat(
         self,
@@ -64,7 +66,22 @@ class LLMProvider(ABC):
 
     @abstractmethod
     def capabilities(self, model: str) -> set[str]:
-        """Return capability flags (e.g. {'tools', 'vision'}) for a model."""
+        """Return capability flags (e.g. {'tools', 'vision', 'embeddings'}) for a model."""
+
+    def capability_info(self, model: str) -> dict[str, Any]:
+        """Return structured capability metadata for a model."""
+        caps = self.capabilities(model)
+        return {
+            "tools": "tools" in caps,
+            "vision": "vision" in caps,
+            "embeddings": "embeddings" in caps,
+            "ctx_len": 4096,
+            "is_local": bool(self.is_local),
+        }
+
+    def embed(self, texts: list[str], model: Optional[str] = None) -> list[list[float]]:
+        """Return embedding vectors for texts (optional provider capability)."""
+        raise NotImplementedError(f"{type(self).__name__} does not support embeddings.")
 
     @abstractmethod
     def health(self) -> HealthStatus:

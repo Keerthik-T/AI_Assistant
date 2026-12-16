@@ -3,8 +3,6 @@ import sys
 import threading
 import time
 
-import speech_recognition as sr
-
 # Import ML/Torch modules FIRST to avoid DLL load order conflicts with PyQt5 on Windows
 from config_loader import get_config
 from confirmation import ConfirmationBroker
@@ -13,16 +11,39 @@ from services import play_activation_sound, proactive_daemon_loop
 from stt_engine import STTEngine
 from supervisor import Supervisor
 
-from PyQt5.QtCore import QPoint, QRectF, Qt, QThread, QTimer, pyqtSignal
-from PyQt5.QtGui import QBrush, QColor, QPainter, QPen, QRadialGradient
-from PyQt5.QtWidgets import (
-    QApplication,
-    QInputDialog,
-    QMainWindow,
-    QMenu,
-    QMessageBox,
-    QWidget,
-)
+try:
+    from PyQt5.QtCore import QPoint, QRectF, Qt, QThread, QTimer, pyqtSignal
+    from PyQt5.QtGui import QBrush, QColor, QPainter, QPen, QRadialGradient
+    from PyQt5.QtWidgets import (
+        QApplication,
+        QInputDialog,
+        QMainWindow,
+        QMenu,
+        QMessageBox,
+        QWidget,
+    )
+    _PYQT5_AVAILABLE = True
+    _PYQT5_ERROR: ImportError | None = None
+except ImportError as _exc:
+    _PYQT5_AVAILABLE = False
+    _PYQT5_ERROR = _exc
+
+    class _MissingQtBase:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError(
+                "Desktop GUI dependencies are not installed (missing 'PyQt5'). "
+                "Install optional GUI dependencies via: pip install -r requirements-gui.txt"
+            ) from _PYQT5_ERROR
+
+    QThread = _MissingQtBase
+    QWidget = _MissingQtBase
+    QMainWindow = _MissingQtBase
+    QPoint = QRectF = Qt = QTimer = object
+    QBrush = QColor = QPainter = QPen = QRadialGradient = object
+    QApplication = QInputDialog = QMenu = QMessageBox = object
+
+    def pyqtSignal(*args, **kwargs):
+        return None
 
 
 class FurinaWorker(QThread):
@@ -33,12 +54,26 @@ class FurinaWorker(QThread):
     confirmation_timed_out = pyqtSignal(str)
 
     def __init__(self):
+        if not _PYQT5_AVAILABLE:
+            raise RuntimeError(
+                "Desktop GUI dependencies are not installed (missing 'PyQt5'). "
+                "Install optional GUI dependencies via: pip install -r requirements-gui.txt"
+            ) from _PYQT5_ERROR
         super().__init__()
         self.cfg = get_config()
         self.audio_reactive = bool(
             self.cfg.get("ui", {}).get("audio_reactive_orb", True)
         )
         self.orchestrator = None
+        self.api_client = None
+        self._owned_server = None
+        try:
+            import speech_recognition as sr
+        except ImportError as exc:
+            raise RuntimeError(
+                "Voice dependencies are not installed (missing 'speech_recognition'). "
+                "Install optional voice dependencies via: pip install -r requirements-voice.txt"
+            ) from exc
         self.r = sr.Recognizer()
         self.mic = None
         self.stt = None
@@ -68,7 +103,9 @@ class FurinaWorker(QThread):
     def shutdown(self):
         self._stop_requested = True
         self._confirm_broker.close()
-        if self.orchestrator is not None:
+        if self._owned_server is not None:
+            self._owned_server.stop()
+        elif self.orchestrator is not None:
             self.orchestrator.shutdown()
         self.supervisor.shutdown(timeout=5.0)
 
@@ -93,6 +130,15 @@ class FurinaWorker(QThread):
     def _run_prompt(self, prompt: str):
         self.state_changed.emit("thinking")
 
+        if self.api_client is not None:
+            self.api_client.chat(
+                prompt,
+                on_confirm=self.request_confirmation_from_gui,
+            )
+            self.audio_level_changed.emit(0.0)
+            self.state_changed.emit("idle")
+            return
+
         def on_speak():
             self.state_changed.emit("speaking")
 
@@ -112,9 +158,9 @@ class FurinaWorker(QThread):
         self.state_changed.emit("sleeping" if self.orchestrator.is_sleeping else "idle")
 
     def run(self):
-        self.orchestrator = FurinaOrchestrator(
-            confirm_callback=self.request_confirmation_from_gui
-        )
+        from clients.api_client import connect_or_start_daemon
+
+        self.api_client, self._owned_server = connect_or_start_daemon()
         try:
             self.mic = sr.Microphone()
             self.stt = STTEngine(cfg=self.cfg)

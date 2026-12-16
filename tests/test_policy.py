@@ -1,6 +1,8 @@
 import os
 import types
 
+import pytest
+
 from tool_registry import ToolRegistry, ToolSpec
 
 
@@ -12,7 +14,7 @@ def test_delete_item_denied_without_approval_leaves_file(tmp_path, monkeypatch):
     target.write_text("keep me", encoding="utf-8")
 
     called = []
-    import send2trash
+    send2trash = pytest.importorskip("send2trash")
 
     monkeypatch.setattr(send2trash, "send2trash", lambda p: called.append(p))
 
@@ -34,7 +36,7 @@ def test_delete_item_with_approval_calls_send2trash_once(tmp_path, monkeypatch):
     target.write_text("bye", encoding="utf-8")
 
     called = []
-    import send2trash
+    send2trash = pytest.importorskip("send2trash")
 
     monkeypatch.setattr(send2trash, "send2trash", lambda p: called.append(p))
 

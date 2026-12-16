@@ -59,6 +59,11 @@ def proactive_daemon_loop(
         if stop.wait(interval):
             break
 
+        from core.egress import EgressGate
+
+        if not EgressGate.from_config(cfg).is_online_allowed(purpose="proactive_daemon"):
+            continue
+
         if _in_quiet_hours(quiet_hours):
             continue
 

@@ -1,0 +1,6 @@
+# Optional Linux audio device passthrough override:
+#   docker compose -f docker-compose.yml -f docker-compose.audio.yml up
+services:
+  furinaos:
+    devices:
+      - "/dev/snd:/dev/snd"
