@@ -67,12 +67,10 @@ class FurinaWorker(QThread):
         self.is_sleeping = False
         try:
             import speech_recognition as sr
-        except ImportError as exc:
-            raise RuntimeError(
-                "Voice dependencies are not installed (missing 'speech_recognition'). "
-                "Install optional voice dependencies via: pip install -r requirements-voice.txt"
-            ) from exc
-        self.r = sr.Recognizer()
+
+            self.r = sr.Recognizer()
+        except ImportError:
+            self.r = None
         self.mic = None
         self.stt = None
 
