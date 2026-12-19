@@ -20,11 +20,44 @@ class SandboxUnavailableError(PermissionError):
 
 
 def can_enforce_net_none() -> bool:
-    """Return True if this OS has a reliable mechanism to deny network access for a child process."""
+    """Return True if this OS has a working mechanism to deny network access for a child process."""
     if sys.platform.startswith("linux"):
-        return bool(shutil.which("bwrap") or shutil.which("unshare"))
-    if sys.platform == "darwin":
-        return bool(shutil.which("sandbox-exec"))
+        if shutil.which("bwrap"):
+            try:
+                p = subprocess.run(
+                    ["bwrap", "--unshare-net", "--ro-bind", "/", "/", "true"],
+                    capture_output=True,
+                    timeout=3.0,
+                    check=False,
+                )
+                if p.returncode == 0:
+                    return True
+            except Exception:
+                pass
+        if shutil.which("unshare"):
+            try:
+                p = subprocess.run(
+                    ["unshare", "-n", "--", "true"],
+                    capture_output=True,
+                    timeout=3.0,
+                    check=False,
+                )
+                if p.returncode == 0:
+                    return True
+            except Exception:
+                pass
+        return False
+    if sys.platform == "darwin" and shutil.which("sandbox-exec"):
+        try:
+            p = subprocess.run(
+                ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)", "/usr/bin/true"],
+                capture_output=True,
+                timeout=3.0,
+                check=False,
+            )
+            return p.returncode == 0
+        except Exception:
+            return False
     return False
 
 
@@ -125,7 +158,7 @@ def run_sandboxed(
 
     net_enforced = False
     actual_cmd = list(cmd)
-    if net == "none":
+    if net == "none" and eff_mode != "off":
         if can_enforce_net_none():
             actual_cmd = _wrap_net_none_cmd(actual_cmd, work_dir)
             net_enforced = True
