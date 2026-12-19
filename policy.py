@@ -37,7 +37,8 @@ def resolve_executable(cmd_string: str) -> tuple[str, str, bool]:
     if not raw:
         return "", "", False
     try:
-        tokens = shlex.split(raw, posix=(os.name != "nt"))
+        use_posix = os.name != "nt" and ":\\" not in raw
+        tokens = shlex.split(raw, posix=use_posix)
     except ValueError:
         tokens = raw.split()
     if not tokens:
