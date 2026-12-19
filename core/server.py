@@ -524,17 +524,21 @@ class DaemonServer:
                         return
 
                     if path == "/jobs":
-                        job = server_ref.runtime.create_job(
-                            kind=str(body.get("kind", "noop")),
-                            params=body.get("params") or {},
-                            grants=list(body.get("grants") or []),
-                            user_id=uid,
-                            schedule_cron=str(body.get("schedule_cron", "")),
-                            idempotent=body.get("idempotent"),
-                            next_run_at=float(body.get("next_run_at", 0.0) or 0.0),
-                            interval_seconds=float(body.get("interval_seconds", 0.0) or 0.0),
-                            from_model=False,
-                        )
+                        try:
+                            job = server_ref.runtime.create_job(
+                                kind=str(body.get("kind", "noop")),
+                                params=body.get("params") or {},
+                                grants=list(body.get("grants") or []),
+                                user_id=uid,
+                                schedule_cron=str(body.get("schedule_cron", "")),
+                                idempotent=body.get("idempotent"),
+                                next_run_at=float(body.get("next_run_at", 0.0) or 0.0),
+                                interval_seconds=float(body.get("interval_seconds", 0.0) or 0.0),
+                                from_model=bool(body.get("from_model", False)),
+                            )
+                        except PermissionError as e:
+                            self._send_json(403, {"error": str(e)})
+                            return
                         self._send_json(200, job)
                         return
 

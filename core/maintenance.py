@@ -49,13 +49,17 @@ def _scan_todos(root: Path, limit: int = 50) -> list[str]:
     return hits
 
 
-def run_maintenance_digest(
+def run_maintenance_digest_with_result(
     project_name: str,
     project_path: Path | str,
     test_command: str = "",
     digest_dir: Optional[Path | str] = None,
-) -> Path:
-    """Generate an offline-safe per-project maintenance digest."""
+) -> tuple[Path, dict]:
+    """Generate an offline-safe per-project maintenance digest and return (path, test_meta)."""
+    from config_loader import get_config
+    from core.sandbox import SandboxUnavailableError, run_sandboxed
+    from policy import _split_cmd_argv
+
     root = Path(project_path).resolve()
     out_dir = Path(digest_dir).resolve() if digest_dir is not None else (data_dir() / "digests")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -78,24 +82,48 @@ def run_maintenance_digest(
         )
         branches = br.stdout.strip() or "(none)"
 
+    test_meta = {
+        "tests_started": False,
+        "tests_passed": True,
+        "exit_code": 0,
+        "test_output": "",
+    }
     test_result = "(no test command configured)"
-    if test_command:
-        from core.sandbox import SandboxUnavailableError, run_sandboxed
-
+    if (test_command or "").strip():
+        cfg = get_config()
+        sb_cfg = cfg.get("sandbox") or {}
+        sb_mode = str(sb_cfg.get("mode", "strict"))
+        sb_backend = str(sb_cfg.get("backend", "native"))
+        cmd_parts = [tok.strip("\"'") for tok in _split_cmd_argv(test_command)]
         try:
             proc_res = run_sandboxed(
-                shlex.split(test_command),
+                cmd_parts,
                 cwd=root,
                 timeout=60.0,
                 net="none",
-                mode="strict",
+                mode=sb_mode,
+                backend=sb_backend,
             )
-            test_result = (
-                f"exit={proc_res['returncode']}\n"
-                f"{(proc_res['stdout'] + proc_res['stderr']).strip()[:1000]}"
-            )
-        except SandboxUnavailableError as exc:
-            test_result = f"sandbox_refused: {exc}"
+            rc = int(proc_res["returncode"])
+            passed = rc == 0 and not proc_res["timed_out"]
+            combined = (proc_res["stdout"] + "\n" + proc_res["stderr"]).strip()[:2048]
+            test_meta = {
+                "tests_started": True,
+                "tests_passed": passed,
+                "exit_code": rc,
+                "test_output": combined,
+            }
+            banner = "TESTS PASSED" if passed else "TESTS FAILED"
+            test_result = f"{banner} (exit={rc})\n{combined}"
+        except (SandboxUnavailableError, OSError) as exc:
+            err_txt = str(exc)[:2048]
+            test_meta = {
+                "tests_started": False,
+                "tests_passed": False,
+                "exit_code": -1,
+                "test_output": err_txt,
+            }
+            test_result = f"TESTS FAILED (not started: {err_txt})"
 
     lock_notes = _scan_lockfiles_offline(root)
     todos = _scan_todos(root)
@@ -128,4 +156,20 @@ def run_maintenance_digest(
     safe_name = re.sub(r"[^A-Za-z0-9_-]", "_", project_name)
     out_path = out_dir / f"{safe_name}_digest.md"
     out_path.write_text("\n".join(lines), encoding="utf-8")
+    return out_path, test_meta
+
+
+def run_maintenance_digest(
+    project_name: str,
+    project_path: Path | str,
+    test_command: str = "",
+    digest_dir: Optional[Path | str] = None,
+) -> Path:
+    """Generate an offline-safe per-project maintenance digest."""
+    out_path, _ = run_maintenance_digest_with_result(
+        project_name=project_name,
+        project_path=project_path,
+        test_command=test_command,
+        digest_dir=digest_dir,
+    )
     return out_path

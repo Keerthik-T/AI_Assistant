@@ -61,6 +61,7 @@ class ToolSpec:
     egress: str = "none"
     requires_confirm: bool = False
     non_user_allowed: bool = False
+    mutates_files: bool = False
     tainted_deny: bool = False
     tainted_behavior: Optional[str] = None
     arg_validator: Optional[Callable[[Any, Any], tuple[Optional[str], str]]] = None
@@ -175,10 +176,17 @@ class ToolSpec:
 class ToolRegistry:
     """Registers tools by canonical name and aliases, dispatches calls, and builds menus."""
 
-    def __init__(self, policy: Any = None) -> None:
+    def __init__(
+        self,
+        policy: Any = None,
+        audit_logger: Any = None,
+        undo_store: Any = None,
+    ) -> None:
         self._specs: list[ToolSpec] = []
         self._by_name: dict[str, ToolSpec] = {}
         self.policy = policy
+        self.audit_logger = audit_logger
+        self.undo_store = undo_store
 
     def register(self, spec: ToolSpec) -> None:
         if spec.name in self._by_name:
@@ -207,6 +215,10 @@ class ToolRegistry:
         origin: str = "user",
         policy: Any = None,
         tainted: bool = False,
+        grants: Any = None,
+        turn_id: str = "",
+        job_id: str = "",
+        approver_user: str = "user",
     ) -> tuple[str, str]:
         spec = self.resolve(tool_name)
         if spec is None or spec.handler is None:
@@ -215,17 +227,68 @@ class ToolRegistry:
         if not valid:
             return spec.name, err
         active_policy = policy if policy is not None else self.policy
+        decision_label = "ALLOW"
         if active_policy is not None:
+            if hasattr(active_policy, "decide"):
+                try:
+                    decision_label = active_policy.decide(
+                        spec, args, origin=origin, tainted=tainted, grants=grants
+                    )
+                except TypeError:
+                    try:
+                        decision_label = active_policy.decide(
+                            spec, args, origin=origin, tainted=tainted
+                        )
+                    except TypeError:
+                        decision_label = active_policy.decide(spec, args, origin=origin)
             try:
                 allowed, reason = active_policy.authorize(
-                    spec, args, origin=origin, tainted=tainted
+                    spec, args, origin=origin, tainted=tainted, grants=grants
                 )
             except TypeError:
-                # Backward-compatible fallback for custom/fake policies without tainted kwarg.
-                allowed, reason = active_policy.authorize(spec, args, origin=origin)
+                try:
+                    allowed, reason = active_policy.authorize(
+                        spec, args, origin=origin, tainted=tainted
+                    )
+                except TypeError:
+                    # Backward-compatible fallback for custom/fake policies without tainted kwarg.
+                    allowed, reason = active_policy.authorize(spec, args, origin=origin)
             if not allowed:
+                if self.audit_logger is not None:
+                    self.audit_logger.record(
+                        turn_id=turn_id,
+                        origin=origin,
+                        tool=spec.name,
+                        args=args,
+                        tainted=tainted,
+                        decision="DENY",
+                        approver=approver_user,
+                        result_summary=reason,
+                        job_id=job_id,
+                    )
                 return spec.name, reason
-        return spec.handler(args)
+        if spec.mutates_files and self.undo_store is not None:
+            target_path = (
+                (args.get("filepath") or args.get("path") or args.get("file"))
+                if isinstance(args, dict)
+                else coerce_arg(args, "filepath", 0)
+            )
+            if target_path:
+                self.undo_store.snapshot(str(target_path))
+        route, result = spec.handler(args)
+        if self.audit_logger is not None:
+            self.audit_logger.record(
+                turn_id=turn_id,
+                origin=origin,
+                tool=spec.name,
+                args=args,
+                tainted=tainted,
+                decision=decision_label,
+                approver=approver_user,
+                result_summary=result,
+                job_id=job_id,
+            )
+        return route, result
 
     def prompt_menu(self) -> str:
         lines = []

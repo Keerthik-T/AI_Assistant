@@ -59,6 +59,7 @@ def test_r2_2_coding_job_waiting_approval_and_owner_approve_runs_tests(tmp_path,
         # Listen to /events for alice's job_update with diffstat + patch_preview
         events = []
         ev_ready = threading.Event()
+        waiting_ev = threading.Event()
         stop_ev = threading.Event()
 
         def read_events():
@@ -66,14 +67,20 @@ def test_r2_2_coding_job_waiting_approval_and_owner_approve_runs_tests(tmp_path,
                 f"{daemon.base_url}/events",
                 headers={"Authorization": f"Bearer {alice_tok}"},
                 stream=True,
-                timeout=10.0,
+                timeout=15.0,
             ) as resp:
                 ev_ready.set()
                 for line in resp.iter_lines(chunk_size=1, decode_unicode=True):
                     if stop_ev.is_set():
                         break
                     if line:
-                        events.append(json.loads(line))
+                        ev_obj = json.loads(line)
+                        events.append(ev_obj)
+                        if (
+                            ev_obj.get("event") == "job_update"
+                            and ev_obj.get("data", {}).get("state") == "waiting_approval"
+                        ):
+                            waiting_ev.set()
 
         t = threading.Thread(target=read_events, daemon=True)
         t.start()
@@ -97,21 +104,20 @@ def test_r2_2_coding_job_waiting_approval_and_owner_approve_runs_tests(tmp_path,
         assert r.status_code == 200
         job_id = r.json()["id"]
 
+        # Switch FakeOllama to done once first request arrives, and wait for the job_update event
         deadline = time.monotonic() + 15.0
-        job = {}
-        while time.monotonic() < deadline:
+        while not waiting_ev.is_set() and time.monotonic() < deadline:
             if len(state.chat_requests) >= 1:
                 state.next_reply = '{"action": "done", "summary": "Added feature.py"}'
-            rg = requests.get(
-                f"{daemon.base_url}/jobs/{job_id}",
-                headers={"Authorization": f"Bearer {alice_tok}"},
-                timeout=5.0,
-            )
-            job = rg.json()
-            if job["state"] in ("waiting_approval", "succeeded", "failed"):
-                break
-            time.sleep(0.15)
+            waiting_ev.wait(timeout=0.1)
 
+        assert waiting_ev.is_set(), f"Timed out waiting for waiting_approval event; events={events}"
+        rg = requests.get(
+            f"{daemon.base_url}/jobs/{job_id}",
+            headers={"Authorization": f"Bearer {alice_tok}"},
+            timeout=5.0,
+        )
+        job = rg.json()
         assert job["state"] == "waiting_approval", f"Expected waiting_approval, got {job['state']}: {job['log']}"
         assert not marker.exists()
 

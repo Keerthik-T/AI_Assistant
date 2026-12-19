@@ -227,19 +227,6 @@ class CoreRuntime:
             )
             audit_logger = AuditLogger(ctx.root)
             undo_store = UndoStore(ctx.root)
-            _orig_write = tools.write_file
-            _orig_delete = tools.delete_item
-
-            def _audited_write(filepath: str, content: str) -> str:
-                undo_store.snapshot(filepath)
-                return _orig_write(filepath, content)
-
-            def _audited_delete(path: str) -> str:
-                undo_store.snapshot(path)
-                return _orig_delete(path)
-
-            tools.write_file = _audited_write  # type: ignore[method-assign]
-            tools.delete_item = _audited_delete  # type: ignore[method-assign]
             allowed_dirs = self.cfg.get("paths", {}).get("allowed_dirs", [])
             policy = PermissionPolicy(
                 allowed_dirs=allowed_dirs,
@@ -250,6 +237,8 @@ class CoreRuntime:
                 guardrails=guardrails,
                 default_location=self.default_location,
                 policy=policy,
+                audit_logger=audit_logger,
+                undo_store=undo_store,
             )
             recent_turns = conv_store.load_recent_user_turns(limit=8, user_id=uid)
             session = UserSession(
@@ -358,9 +347,12 @@ class CoreRuntime:
             # Grants can never be set by model output; model-requested jobs go through ASK
             grants_list = list(grants or [])
             sess = self.get_session(uid)
+            if not callable(sess.policy.confirm_callback):
+                raise PermissionError("Interactive confirmation required for model-requested job creation.")
+            grants_display = ", ".join(grants_list) if grants_list else "none"
             allowed = sess.policy.confirm_callback(
                 "Approve Background Job",
-                f"Model requested job kind={kind} with grants={grants_list or ['none']}",
+                f"Model requested job kind={kind} with grants: {grants_display}",
             )
             if not allowed:
                 raise PermissionError("User denied model-requested job creation.")
@@ -368,6 +360,9 @@ class CoreRuntime:
         else:
             grants_list = list(grants or [])
 
+        from policy import check_arbitrary_code_grants
+
+        warnings = check_arbitrary_code_grants(grants_list)
         jid = self.job_store.create_job(
             kind=kind,
             params=params,
@@ -378,7 +373,10 @@ class CoreRuntime:
             next_run_at=next_run_at,
             interval_seconds=interval_seconds,
         )
-        return self.job_store.get_job(jid, user_id=uid) or {"id": jid, "user_id": uid}
+        job = self.job_store.get_job(jid, user_id=uid) or {"id": jid, "user_id": uid}
+        if warnings:
+            job["warnings"] = warnings
+        return job
 
     def list_jobs(self, user_id: str = "default") -> dict[str, Any]:
         uid = normalize_user_id(user_id)
@@ -451,17 +449,37 @@ class CoreRuntime:
                     timeout=60.0,
                     net="none",
                     mode=sandbox_mode,
+                    backend=str((self.cfg.get("sandbox") or {}).get("backend", "native")),
                     confirm_callback=sess.policy.confirm_callback,
                 )
-                out = (res["stdout"] + "\n" + res["stderr"]).strip()
-                new_state = "succeeded" if (res["returncode"] == 0 and not res["timed_out"]) else "failed"
+                out = (res["stdout"] + "\n" + res["stderr"]).strip()[:2048]
+                passed = res["returncode"] == 0 and not res["timed_out"]
+                self.job_store.update_params(
+                    job_id,
+                    {
+                        "tests_started": True,
+                        "tests_passed": passed,
+                        "exit_code": int(res["returncode"]),
+                        "test_output": out,
+                    },
+                )
+                new_state = "succeeded" if passed else "failed"
                 self.job_store.update_state(
                     job_id,
                     new_state,
-                    append_log=f"Approved test run exit={res['returncode']}:\n{out[:2000]}",
+                    append_log=f"Approved test run exit={res['returncode']}:\n{out}",
                     pid=0,
                 )
             except (SandboxUnavailableError, OSError) as exc:
+                self.job_store.update_params(
+                    job_id,
+                    {
+                        "tests_started": False,
+                        "tests_passed": False,
+                        "exit_code": -1,
+                        "test_output": str(exc)[:2048],
+                    },
+                )
                 self.job_store.update_state(
                     job_id,
                     "failed",
@@ -816,33 +834,13 @@ class CoreRuntime:
                                 event_callback,
                             )
                             spec = registry.resolve(tool_name)
-                            decision_label = (
-                                sess.policy.decide(
-                                    spec, tool_args, origin=origin, tainted=turn_tainted
-                                )
-                                if spec is not None
-                                else "DENY"
-                            )
                             route, tool_output = registry.dispatch(
                                 tool_name,
                                 tool_args,
                                 origin=origin,
                                 tainted=turn_tainted,
-                            )
-                            approver = (
-                                sess.ctx.user_id
-                                if (decision_label == "ASK" and "Denied" not in tool_output and "denied" not in tool_output.lower())
-                                else ("policy" if decision_label in ("ALLOW", "DENY") else "denied")
-                            )
-                            sess.audit_logger.record(
                                 turn_id=turn_id,
-                                origin=origin,
-                                tool=tool_name,
-                                args=tool_args,
-                                tainted=turn_tainted,
-                                decision=decision_label,
-                                approver=approver,
-                                result_summary=tool_output,
+                                approver_user=sess.ctx.user_id,
                             )
                             trust_level = (
                                 spec.trust_level if spec is not None else "untrusted"

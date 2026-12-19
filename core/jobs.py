@@ -484,22 +484,38 @@ class JobService:
             self.runner.run_and_wait(jid)
             updated = self.store.get_job(jid)
             if updated is not None:
-                ev_payload: dict[str, Any] = {
-                    "job_id": jid,
-                    "user_id": uid,
-                    "state": updated["state"],
-                    "kind": updated["kind"],
-                }
-                if updated["state"] == "waiting_approval":
-                    up_params = updated.get("params") or {}
-                    ev_payload["diffstat"] = up_params.get("diffstat", "")
+                up_params = updated.get("params") or {}
+                if up_params.get("pending_approval") and updated["state"] == "running":
                     patch_path = up_params.get("patch_path", "")
                     patch_preview = ""
                     if patch_path and Path(patch_path).exists():
                         lines = Path(patch_path).read_text(encoding="utf-8", errors="replace").splitlines()
                         patch_preview = "\n".join(lines[:200])
-                    ev_payload["patch_preview"] = patch_preview
-                self._emit_job_event("job_update", ev_payload)
+                    ev_payload: dict[str, Any] = {
+                        "job_id": jid,
+                        "user_id": uid,
+                        "state": "waiting_approval",
+                        "kind": updated["kind"],
+                        "diffstat": up_params.get("diffstat", ""),
+                        "patch_preview": patch_preview,
+                    }
+                    # Emit event BEFORE committing waiting_approval to DB so no API poll sees it first
+                    self._emit_job_event("job_update", ev_payload)
+                    self.store.update_state(
+                        jid,
+                        "waiting_approval",
+                        append_log=f"Coding diff ready for approval ({up_params.get('branch', '')}).",
+                        pid=0,
+                    )
+                    updated = self.store.get_job(jid)
+                else:
+                    ev_payload = {
+                        "job_id": jid,
+                        "user_id": uid,
+                        "state": updated["state"],
+                        "kind": updated["kind"],
+                    }
+                    self._emit_job_event("job_update", ev_payload)
                 if updated["kind"] == "reminder" and updated["state"] == "succeeded":
                     self._emit_job_event(
                         "reminder_due",

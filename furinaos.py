@@ -67,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     audit_tail = audit_sub.add_parser("tail", help="Show recent audit entries")
     audit_tail.add_argument("--user", default="default")
     audit_tail.add_argument("--limit", type=int, default=50)
+    audit_verify = audit_sub.add_parser("verify", help="Verify audit log hash chain integrity")
+    audit_verify.add_argument("--user", default="default")
 
     undo_p = sub.add_parser("undo", help="Restore a file from an undo snapshot")
     undo_p.add_argument("undo_id")
@@ -118,6 +120,14 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(rec))
         return 0
 
+    if args.command == "audit" and args.audit_cmd == "verify":
+        from core.audit import AuditLogger
+        from core.user_context import UserContext
+
+        ok, msg = AuditLogger(UserContext(args.user).root).verify()
+        print(msg)
+        return 0 if ok else 1
+
     if args.command == "undo":
         from core.audit import UndoStore
         from core.user_context import UserContext
@@ -133,7 +143,11 @@ def main(argv: list[str] | None = None) -> int:
         store = JobStore()
         try:
             if args.job_cmd == "add":
+                from policy import check_arbitrary_code_grants
+
                 params = json.loads(args.params) if args.params else {}
+                for w in check_arbitrary_code_grants(args.grant):
+                    print(w, file=sys.stderr)
                 jid = store.create_job(
                     kind=args.kind,
                     params=params,

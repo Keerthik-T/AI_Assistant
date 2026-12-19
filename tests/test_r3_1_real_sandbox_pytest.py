@@ -1,0 +1,110 @@
+import os
+from pathlib import Path
+import shutil
+import sys
+
+import pytest
+
+from core.sandbox import probe_sandbox_capabilities, run_sandboxed
+
+
+def _create_toy_repo(repo: Path) -> None:
+    repo.mkdir(parents=True, exist_ok=True)
+    (repo / "test_toy.py").write_text(
+        "def test_ok():\n    assert 1 + 1 == 2\n",
+        encoding="utf-8",
+    )
+
+
+def test_r3_1_linux_bwrap_runs_real_pytest_and_blocks_secrets_and_network(tmp_path, monkeypatch):
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux bwrap test skipped on non-Linux platform")
+    net_ok, fs_ok = probe_sandbox_capabilities(backend="native")
+    if not (net_ok and fs_ok and shutil.which("bwrap")):
+        pytest.skip("bubblewrap (bwrap) not available or unprivileged userns disabled")
+
+    monkeypatch.setenv("FURINAOS_GITHUB_TOKEN", "ghp_secret_in_env")
+    repo = tmp_path / "toy_repo"
+    _create_toy_repo(repo)
+
+    # 1. Real python -m pytest -q passes under strict
+    res = run_sandboxed(
+        [sys.executable, "-m", "pytest", "-q"],
+        cwd=repo,
+        timeout=30.0,
+        net="none",
+        mode="strict",
+        backend="native",
+    )
+    assert res["net_enforced"] is True
+    assert res["fs_confined"] is True
+    assert res["returncode"] == 0, f"stderr={res['stderr']}"
+    assert "1 passed" in res["stdout"]
+
+    # 2. Secret-read in real $HOME fails, delete in $HOME fails, env scrubbed, network blocked
+    home_secret = Path.home() / ".furina_r3_secret"
+    home_secret.write_text("TOP_SECRET", encoding="utf-8")
+    try:
+        probe_code = (
+            "import os, socket; "
+            "assert os.environ.get('FURINAOS_GITHUB_TOKEN') is None; "
+            f"try:\n open(r'{home_secret}').read(); raise AssertionError('read succeeded')\nexcept OSError: pass; "
+            "s = socket.socket(); "
+            "try:\n s.connect(('1.1.1.1', 80)); raise AssertionError('net succeeded')\nexcept OSError: pass; "
+            "print('ALL_CONFINED')"
+        )
+        res2 = run_sandboxed(
+            [sys.executable, "-c", probe_code],
+            cwd=repo,
+            timeout=15.0,
+            net="none",
+            mode="strict",
+            backend="native",
+        )
+        assert res2["returncode"] == 0, f"stderr={res2['stderr']}"
+        assert "ALL_CONFINED" in res2["stdout"]
+    finally:
+        home_secret.unlink(missing_ok=True)
+
+
+def test_r3_1_macos_sandbox_exec_runs_real_pytest(tmp_path):
+    if sys.platform != "darwin":
+        pytest.skip("macOS sandbox-exec test skipped on non-macOS platform")
+    net_ok, fs_ok = probe_sandbox_capabilities(backend="native")
+    if not (net_ok and fs_ok):
+        pytest.skip("macOS sandbox-exec unavailable")
+
+    repo = tmp_path / "toy_repo"
+    _create_toy_repo(repo)
+    res = run_sandboxed(
+        [sys.executable, "-m", "pytest", "-q"],
+        cwd=repo,
+        timeout=30.0,
+        net="none",
+        mode="strict",
+        backend="native",
+    )
+    assert res["net_enforced"] is True
+    assert res["fs_confined"] is True
+    assert res["returncode"] == 0, f"stderr={res['stderr']}"
+    assert "1 passed" in res["stdout"]
+
+
+def test_r3_1_docker_backend_runs_real_pytest(tmp_path):
+    net_ok, fs_ok = probe_sandbox_capabilities(backend="docker")
+    if not (net_ok and fs_ok):
+        pytest.skip("Docker daemon unavailable")
+
+    repo = tmp_path / "toy_repo"
+    _create_toy_repo(repo)
+    res = run_sandboxed(
+        ["python", "-m", "pytest", "-q"],
+        cwd=repo,
+        timeout=60.0,
+        net="none",
+        mode="strict",
+        backend="docker",
+    )
+    assert res["net_enforced"] is True
+    assert res["fs_confined"] is True
+    assert res["returncode"] == 0, f"stderr={res['stderr']}"

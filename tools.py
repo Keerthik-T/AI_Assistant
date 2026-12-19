@@ -481,11 +481,13 @@ def build_tool_registry(
     guardrails=None,
     default_location: str = "UTC",
     policy=None,
+    audit_logger=None,
+    undo_store=None,
 ) -> ToolRegistry:
     """Register all AgentTools methods into a ToolRegistry."""
     if policy is not None:
         tools._policy = policy
-    registry = ToolRegistry(policy=policy)
+    registry = ToolRegistry(policy=policy, audit_logger=audit_logger, undo_store=undo_store)
 
     def _handle_write_file(args):
         filepath = coerce_arg(args, "filepath", 0)
@@ -608,6 +610,7 @@ def build_tool_registry(
             },
             risk="WRITE",
             requires_confirm=True,
+            mutates_files=True,
             handler=_handle_write_file,
             prompt_hint='{"filepath": "...", "content": "..."}',
         ),
@@ -827,6 +830,7 @@ def build_tool_registry(
             },
             risk="WRITE",
             requires_confirm=True,
+            mutates_files=True,
             handler=lambda args: ("os", tools.create_folder(coerce_arg(args, "path"))),
             prompt_hint='{"path": "..."}',
         ),
@@ -840,6 +844,7 @@ def build_tool_registry(
             },
             risk="DESTRUCTIVE",
             requires_confirm=True,
+            mutates_files=True,
             handler=lambda args: ("os", tools.delete_item(coerce_arg(args, "path"))),
             prompt_hint='{"path": "..."}',
         ),

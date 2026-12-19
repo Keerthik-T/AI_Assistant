@@ -23,6 +23,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Install system sandbox (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+
       - name: Install core and dev dependencies
         run: |
           python -m pip install --upgrade pip
@@ -62,6 +68,20 @@ jobs:
           "$PY" furinaos.py --help
           "$PY" -m pytest -q tests/test_r2_6_daemon_boot_smoke.py
         shell: bash
+
+  docker-sandbox-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install core and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run Docker sandbox real-pytest test
+        run: pytest -q tests/test_r3_1_real_sandbox_pytest.py -k docker
 
   test-voice-optional:
     runs-on: ubuntu-latest

@@ -33,6 +33,44 @@ SHELLS_AND_INTERPRETERS = frozenset(
 
 SHELLS_ONLY = frozenset({"bash", "sh", "zsh", "fish", "cmd", "powershell", "pwsh"})
 INLINE_CODE_FLAGS = frozenset({"-c", "-e", "--eval", "-p", "-command", "/c", "/k"})
+SAFE_PYTHON_MODULES = frozenset({"pytest", "unittest", "mypy", "ruff", "black", "flake8"})
+
+
+def check_arbitrary_code_grants(grants: Optional[Iterable[str]]) -> list[str]:
+    """Return human-readable warnings for grants that execute arbitrary scripts/modules."""
+    warnings: list[str] = []
+    for raw_grant in grants or []:
+        grant = str(raw_grant or "").strip()
+        if not (grant.startswith("exec:") or grant.startswith("exec.unsafe:")):
+            continue
+        cmd = grant.split(":", 1)[1].strip()
+        argv = _split_cmd_argv(cmd)
+        if not argv:
+            continue
+        _, norm, _ = resolve_executable(cmd)
+        if norm in ("python", "python3") or norm.startswith("python3"):
+            if len(argv) >= 3 and argv[1] == "-m":
+                mod = argv[2].strip()
+                if mod not in SAFE_PYTHON_MODULES:
+                    warnings.append(
+                        f"Warning: grant '{grant}' executes arbitrary Python module '{mod}' "
+                        f"(not in {sorted(SAFE_PYTHON_MODULES)})."
+                    )
+            elif len(argv) >= 2 and not argv[1].startswith("-"):
+                warnings.append(
+                    f"Warning: grant '{grant}' executes arbitrary Python script '{argv[1]}'."
+                )
+        elif norm == "node":
+            if len(argv) >= 2 and not argv[1].startswith("-"):
+                warnings.append(
+                    f"Warning: grant '{grant}' executes arbitrary Node.js script '{argv[1]}'."
+                )
+        elif norm == "npm":
+            if len(argv) >= 3 and argv[1].casefold() == "run":
+                warnings.append(
+                    f"Warning: grant '{grant}' executes arbitrary npm run script '{argv[2]}'."
+                )
+    return warnings
 
 
 def _split_cmd_argv(cmd_string: str) -> list[str]:
@@ -166,9 +204,9 @@ class PermissionPolicy:
                 if g.startswith("fs.write:")
             )
 
-        if spec.name in ("write_file", "create_folder", "delete_item"):
+        if spec.mutates_files or spec.name in ("write_file", "create_folder", "delete_item"):
             key = "path" if spec.name in ("create_folder", "delete_item") else "filepath"
-            fp = coerce_arg(args, key, 0, "")
+            fp = coerce_arg(args, key, 0, "") or coerce_arg(args, "path", 0, "")
             return any(
                 self._path_within(fp, g[len("fs.write:") :])
                 for g in grant_list
@@ -180,11 +218,28 @@ class PermissionPolicy:
             cmd_argv = _split_cmd_argv(cmd)
             if not cmd_argv:
                 return False
-            return any(
+            if any(
+                cmd_argv == _split_cmd_argv(g[len("exec.unsafe:") :])
+                for g in grant_list
+                if g.startswith("exec.unsafe:")
+            ):
+                return True
+            if any(
                 cmd_argv == _split_cmd_argv(g[len("exec:") :])
                 for g in grant_list
                 if g.startswith("exec:")
-            )
+            ):
+                _, norm, _ = resolve_executable(cmd)
+                if (
+                    (norm in ("python", "python3") or norm.startswith("python3"))
+                    and len(cmd_argv) >= 3
+                    and cmd_argv[1] == "-m"
+                ):
+                    mod = cmd_argv[2].strip()
+                    if mod not in SAFE_PYTHON_MODULES:
+                        return False
+                return True
+            return False
 
         if spec.risk == "SAFE" and "risk:safe" in grant_list:
             return True

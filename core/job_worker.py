@@ -55,11 +55,15 @@ def execute_job(store: JobStore, job_id: str) -> int:
             return 0
 
         if kind == "maintenance":
-            from core.maintenance import run_maintenance_digest
+            from core.maintenance import run_maintenance_digest_with_result
 
             project_path = str(params.get("project_path", ""))
             test_cmd = str(params.get("test_command", ""))
             if test_cmd and not _check_exec_grant(test_cmd, grants):
+                store.update_params(
+                    job_id,
+                    {"tests_started": False, "tests_passed": False, "exit_code": -1, "test_output": "Denied: missing exec: grant"},
+                )
                 store.update_state(
                     job_id,
                     "failed",
@@ -68,12 +72,21 @@ def execute_job(store: JobStore, job_id: str) -> int:
                 )
                 return 1
             digest_dir = params.get("digest_dir")
-            out = run_maintenance_digest(
+            out, test_meta = run_maintenance_digest_with_result(
                 project_name=str(params.get("project_name", "project")),
                 project_path=project_path,
                 test_command=test_cmd,
                 digest_dir=digest_dir,
             )
+            store.update_params(job_id, {**test_meta, "digest_path": str(out)})
+            if test_cmd and not test_meta.get("tests_passed", False):
+                store.update_state(
+                    job_id,
+                    "failed",
+                    append_log=f"Maintenance tests failed (exit={test_meta.get('exit_code')}): Digest written: {out}",
+                    pid=0,
+                )
+                return 1
             store.update_state(job_id, "succeeded", append_log=f"Digest written: {out}", pid=0)
             return 0
 
@@ -144,13 +157,8 @@ def execute_job(store: JobStore, job_id: str) -> int:
                         "patch_path": res.get("patch_path", ""),
                         "commit_sha": res.get("commit_sha", ""),
                         "diffstat": diffstat,
+                        "pending_approval": True,
                     },
-                )
-                store.update_state(
-                    job_id,
-                    "waiting_approval",
-                    append_log=f"Coding diff ready for approval ({res.get('branch', '')}).",
-                    pid=0,
                 )
                 return 0
             store.update_state(job_id, "succeeded", append_log=f"Coding job finished: {res}", pid=0)
