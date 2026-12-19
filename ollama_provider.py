@@ -65,6 +65,10 @@ class OllamaProvider(LLMProvider):
         self.temperature = float(temperature)
         self.default_model = default_model
         self._cfg = cfg
+        from core.egress import is_loopback_url, is_trusted_host
+
+        trusted = ((cfg or {}).get("network") or {}).get("trusted_hosts", [])
+        self.is_local = is_loopback_url(self.base_url) or is_trusted_host(self.base_url, trusted)
 
     def _session(self):
         return build_egress_session(cfg=self._cfg, purpose="ollama")

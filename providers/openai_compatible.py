@@ -76,7 +76,13 @@ class OpenAICompatibleProvider(LLMProvider):
         self.provider_id = provider_id
         self._explicit_api_key = api_key
         self._cfg = cfg
-        self.is_local = _is_loopback_url(self.base_url) if is_local is None else bool(is_local)
+        if is_local is not None:
+            self.is_local = bool(is_local)
+        else:
+            from core.egress import is_trusted_host
+
+            trusted = ((cfg or {}).get("network") or {}).get("trusted_hosts", [])
+            self.is_local = _is_loopback_url(self.base_url) or is_trusted_host(self.base_url, trusted)
 
     def _session(self):
         return build_egress_session(cfg=self._cfg, purpose="openai_compatible")

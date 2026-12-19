@@ -1,0 +1,2 @@
+# Optional extras (OS keyring token/API-key storage, gitignore extras)
+keyring>=25.0,<26.0

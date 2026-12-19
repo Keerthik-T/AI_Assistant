@@ -24,6 +24,7 @@ VALID_JOB_STATES = frozenset(
         "queued",
         "running",
         "waiting_confirmation",
+        "waiting_approval",
         "succeeded",
         "failed",
         "cancelled",
@@ -310,6 +311,22 @@ class JobStore:
             )
             self._conn.commit()
 
+    def update_params(self, job_id: str, extra: dict[str, Any]) -> None:
+        now = time.time()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT params_json FROM jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            if row is None:
+                return
+            params = json.loads(row["params_json"])
+            params.update(extra)
+            self._conn.execute(
+                "UPDATE jobs SET params_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(params), now, job_id),
+            )
+            self._conn.commit()
+
     def cancel_job(self, job_id: str, user_id: Optional[str] = None) -> Optional[dict[str, Any]]:
         job = self.get_job(job_id, user_id=user_id)
         if job is None:
@@ -467,15 +484,22 @@ class JobService:
             self.runner.run_and_wait(jid)
             updated = self.store.get_job(jid)
             if updated is not None:
-                self._emit_job_event(
-                    "job_update",
-                    {
-                        "job_id": jid,
-                        "user_id": uid,
-                        "state": updated["state"],
-                        "kind": updated["kind"],
-                    },
-                )
+                ev_payload: dict[str, Any] = {
+                    "job_id": jid,
+                    "user_id": uid,
+                    "state": updated["state"],
+                    "kind": updated["kind"],
+                }
+                if updated["state"] == "waiting_approval":
+                    up_params = updated.get("params") or {}
+                    ev_payload["diffstat"] = up_params.get("diffstat", "")
+                    patch_path = up_params.get("patch_path", "")
+                    patch_preview = ""
+                    if patch_path and Path(patch_path).exists():
+                        lines = Path(patch_path).read_text(encoding="utf-8", errors="replace").splitlines()
+                        patch_preview = "\n".join(lines[:200])
+                    ev_payload["patch_preview"] = patch_preview
+                self._emit_job_event("job_update", ev_payload)
                 if updated["kind"] == "reminder" and updated["state"] == "succeeded":
                     self._emit_job_event(
                         "reminder_due",

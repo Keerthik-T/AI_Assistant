@@ -36,6 +36,36 @@ def is_loopback_url(url: str) -> bool:
         return False
 
 
+def is_trusted_host(url_or_host: str, trusted_hosts: Optional[list[str]]) -> bool:
+    """Return True if url_or_host matches an explicit hostname or CIDR in network.trusted_hosts."""
+    if not url_or_host or not trusted_hosts:
+        return False
+    if "://" in url_or_host:
+        host = (urlparse(url_or_host).hostname or "").strip().lower()
+    else:
+        host = url_or_host.split(":", 1)[0].strip().lower()
+    if not host:
+        return False
+    host_ip = None
+    try:
+        host_ip = ipaddress.ip_address(host)
+    except ValueError:
+        host_ip = None
+    for entry in trusted_hosts:
+        norm = str(entry or "").strip().lower()
+        if not norm:
+            continue
+        if host == norm:
+            return True
+        if host_ip is not None and ("/" in norm or ":" in norm or "." in norm):
+            try:
+                if host_ip in ipaddress.ip_network(norm, strict=False):
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
 def check_data_class_routing(
     cfg: Optional[dict[str, Any]],
     data_classes: Optional[list[str] | set[str]],
@@ -72,18 +102,21 @@ class EgressSession(requests.Session):
 class EgressGate:
     """Centralized outbound HTTP/network gate."""
 
-    def __init__(self, mode: str = "auto") -> None:
+    def __init__(self, mode: str = "auto", trusted_hosts: Optional[list[str]] = None) -> None:
         norm = (mode or "auto").strip().lower()
         self.mode = norm if norm in VALID_NETWORK_MODES else "auto"
+        self.trusted_hosts = list(trusted_hosts or [])
 
     @classmethod
     def from_config(cls, cfg: Optional[dict[str, Any]] = None) -> "EgressGate":
-        mode = str(((cfg or {}).get("network") or {}).get("mode", "auto"))
-        return cls(mode=mode)
+        net_cfg = (cfg or {}).get("network") or {}
+        mode = str(net_cfg.get("mode", "auto"))
+        trusted = list(net_cfg.get("trusted_hosts", []) or [])
+        return cls(mode=mode, trusted_hosts=trusted)
 
     def is_online_allowed(self, purpose: str = "", url: str = "") -> bool:
         if self.mode == "offline":
-            if url and is_loopback_url(url):
+            if url and (is_loopback_url(url) or is_trusted_host(url, self.trusted_hosts)):
                 return True
             logger.warning(
                 "Egress denied in offline mode: purpose=%s url=%s",

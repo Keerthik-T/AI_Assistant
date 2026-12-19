@@ -55,6 +55,22 @@ def main(argv: list[str] | None = None) -> int:
     job_cancel.add_argument("--user", default="default")
     job_cleanup = job_sub.add_parser("cleanup", help="Remove old worktrees and job logs")
     job_cleanup.add_argument("--older-than", default="7d", help="Age threshold (e.g. 7d, 24h)")
+    job_approve = job_sub.add_parser("approve", help="Approve a coding job diff and run tests")
+    job_approve.add_argument("job_id")
+    job_approve.add_argument("--user", default="default")
+    job_reject = job_sub.add_parser("reject", help="Reject a coding job diff")
+    job_reject.add_argument("job_id")
+    job_reject.add_argument("--user", default="default")
+
+    audit_p = sub.add_parser("audit", help="Inspect per-user audit log")
+    audit_sub = audit_p.add_subparsers(dest="audit_cmd", required=True)
+    audit_tail = audit_sub.add_parser("tail", help="Show recent audit entries")
+    audit_tail.add_argument("--user", default="default")
+    audit_tail.add_argument("--limit", type=int, default=50)
+
+    undo_p = sub.add_parser("undo", help="Restore a file from an undo snapshot")
+    undo_p.add_argument("undo_id")
+    undo_p.add_argument("--user", default="default")
 
     args = parser.parse_args(argv)
     if args.command == "fetch-models":
@@ -90,6 +106,24 @@ def main(argv: list[str] | None = None) -> int:
         role = "admin" if args.admin else "user"
         tok = TokenStore().add_token(args.user_id, role=role)
         print(f"Created {role} token for '{args.user_id}' (save now, shown once): {tok}")
+        return 0
+
+    if args.command == "audit" and args.audit_cmd == "tail":
+        import json
+        from core.audit import AuditLogger
+        from core.user_context import UserContext
+
+        records = AuditLogger(UserContext(args.user).root).tail(limit=args.limit)
+        for rec in records:
+            print(json.dumps(rec))
+        return 0
+
+    if args.command == "undo":
+        from core.audit import UndoStore
+        from core.user_context import UserContext
+
+        restored = UndoStore(UserContext(args.user).root).restore(args.undo_id)
+        print(f"Restored {restored}")
         return 0
 
     if args.command == "job":
@@ -142,6 +176,32 @@ def main(argv: list[str] | None = None) -> int:
                             shutil.rmtree(p, ignore_errors=True)
                             removed += 1
                 print(f"Cleaned up {removed} old worktrees.")
+                return 0
+            if args.job_cmd == "approve":
+                from core.runtime import CoreRuntime
+
+                rt = CoreRuntime()
+                try:
+                    j = rt.approve_job(args.job_id, user_id=args.user)
+                finally:
+                    rt.shutdown()
+                if j is None:
+                    print("Job not found.", file=sys.stderr)
+                    return 1
+                print(f"Approved job {j['id']} (state={j['state']})")
+                return 0
+            if args.job_cmd == "reject":
+                from core.runtime import CoreRuntime
+
+                rt = CoreRuntime()
+                try:
+                    j = rt.reject_job(args.job_id, user_id=args.user)
+                finally:
+                    rt.shutdown()
+                if j is None:
+                    print("Job not found.", file=sys.stderr)
+                    return 1
+                print(f"Rejected job {j['id']} (state={j['state']})")
                 return 0
         finally:
             store.close()

@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 from config_loader import get_config
 from confirmation import ConfirmationBroker
 from conversation_store import ConversationStore
+from core.audit import AuditLogger, UndoStore
 from core.jobs import JobRunner, JobService, JobStore
 from core.user_context import UserContext, migrate_legacy_user_data, normalize_user_id
 from guardrails import SecurityGuardrails
@@ -57,6 +58,8 @@ class UserSession:
     tools: AgentTools
     policy: PermissionPolicy
     tool_registry: Any
+    audit_logger: AuditLogger
+    undo_store: UndoStore
     chat_history: deque = field(default_factory=lambda: deque(maxlen=8))
     turn_lock: threading.Lock = field(default_factory=threading.Lock)
     last_user_activity_ts: float = 0.0
@@ -105,6 +108,13 @@ class CoreRuntime:
         self._pending_confirm_users: dict[str, str] = {}
         self._pending_confirm_callbacks: dict[str, Optional[EventCallback]] = {}
         self._turn_local = threading.local()
+        self._status_lock = threading.Lock()
+        self._component_status: dict[str, dict[str, str]] = {
+            "reminders": {"state": "ok", "last_error": ""},
+            "indexer": {"state": "pending", "last_error": ""},
+            "proactive": {"state": "ok", "last_error": ""},
+            "job_service": {"state": "pending", "last_error": ""},
+        }
 
     def add_listener(self, cb: EventCallback) -> None:
         with self._listeners_lock:
@@ -215,6 +225,21 @@ class CoreRuntime:
                 reminder_manager=reminders,
                 cfg=self.cfg,
             )
+            audit_logger = AuditLogger(ctx.root)
+            undo_store = UndoStore(ctx.root)
+            _orig_write = tools.write_file
+            _orig_delete = tools.delete_item
+
+            def _audited_write(filepath: str, content: str) -> str:
+                undo_store.snapshot(filepath)
+                return _orig_write(filepath, content)
+
+            def _audited_delete(path: str) -> str:
+                undo_store.snapshot(path)
+                return _orig_delete(path)
+
+            tools.write_file = _audited_write  # type: ignore[method-assign]
+            tools.delete_item = _audited_delete  # type: ignore[method-assign]
             allowed_dirs = self.cfg.get("paths", {}).get("allowed_dirs", [])
             policy = PermissionPolicy(
                 allowed_dirs=allowed_dirs,
@@ -239,6 +264,8 @@ class CoreRuntime:
                 tools=tools,
                 policy=policy,
                 tool_registry=registry,
+                audit_logger=audit_logger,
+                undo_store=undo_store,
                 chat_history=deque(recent_turns, maxlen=8),
             )
             session_holder["session"] = session
@@ -365,15 +392,126 @@ class CoreRuntime:
         uid = normalize_user_id(user_id)
         return self.job_store.cancel_job(job_id, user_id=uid)
 
+    def tail_audit(self, user_id: str = "default", limit: int = 50) -> list[dict[str, Any]]:
+        return self.get_session(user_id).audit_logger.tail(limit=limit)
+
+    def approve_job(
+        self,
+        job_id: str,
+        user_id: Optional[str] = None,
+        is_admin: bool = False,
+    ) -> Optional[dict[str, Any]]:
+        job = self.job_store.get_job(job_id)
+        if job is None:
+            return None
+        if user_id is not None and not is_admin and job["user_id"] != normalize_user_id(user_id):
+            raise PermissionError("Job belongs to another user.")
+        if job["state"] != "waiting_approval":
+            raise ValueError(f"Job '{job_id}' is in state '{job['state']}', not 'waiting_approval'.")
+
+        params = job.get("params") or {}
+        test_cmd = str(params.get("test_command", "")).strip()
+        if not test_cmd and params.get("project_name"):
+            from core.projects import ProjectRegistry
+
+            spec = ProjectRegistry().get(str(params["project_name"]))
+            if spec and spec.test_command:
+                test_cmd = spec.test_command.strip()
+
+        if test_cmd:
+            import os
+            import shlex
+            from core.job_worker import _check_exec_grant
+            from core.sandbox import SandboxUnavailableError, run_sandboxed
+
+            grants = list(job.get("grants") or [])
+            if not _check_exec_grant(test_cmd, grants):
+                self.job_store.update_state(
+                    job_id,
+                    "failed",
+                    append_log=f"Denied: missing exec: grant for test_command '{test_cmd}'.",
+                    pid=0,
+                )
+                updated = self.job_store.get_job(job_id)
+                if updated:
+                    self._emit("job_update", {"job_id": job_id, "user_id": job["user_id"], "state": updated["state"], "kind": updated["kind"]}, broadcast=True)
+                return updated
+
+            wt_path = Path(str(params.get("worktree_path") or params.get("project_path") or "."))
+            sandbox_mode = str((self.cfg.get("sandbox") or {}).get("mode", "strict"))
+            sess = self.get_session(job["user_id"])
+            try:
+                cmd_parts = [
+                    tok.strip("\"'")
+                    for tok in shlex.split(test_cmd, posix=(os.name != "nt" and ":\\" not in test_cmd))
+                ]
+                res = run_sandboxed(
+                    cmd_parts,
+                    cwd=wt_path,
+                    timeout=60.0,
+                    net="none",
+                    mode=sandbox_mode,
+                    confirm_callback=sess.policy.confirm_callback,
+                )
+                out = (res["stdout"] + "\n" + res["stderr"]).strip()
+                new_state = "succeeded" if (res["returncode"] == 0 and not res["timed_out"]) else "failed"
+                self.job_store.update_state(
+                    job_id,
+                    new_state,
+                    append_log=f"Approved test run exit={res['returncode']}:\n{out[:2000]}",
+                    pid=0,
+                )
+            except (SandboxUnavailableError, OSError) as exc:
+                self.job_store.update_state(
+                    job_id,
+                    "failed",
+                    append_log=f"Sandbox/test execution failed: {exc}",
+                    pid=0,
+                )
+        else:
+            self.job_store.update_state(job_id, "succeeded", append_log="Diff approved (no test_command).", pid=0)
+
+        updated = self.job_store.get_job(job_id)
+        if updated:
+            self._emit("job_update", {"job_id": job_id, "user_id": job["user_id"], "state": updated["state"], "kind": updated["kind"]}, broadcast=True)
+        return updated
+
+    def reject_job(
+        self,
+        job_id: str,
+        user_id: Optional[str] = None,
+        is_admin: bool = False,
+    ) -> Optional[dict[str, Any]]:
+        job = self.job_store.get_job(job_id)
+        if job is None:
+            return None
+        if user_id is not None and not is_admin and job["user_id"] != normalize_user_id(user_id):
+            raise PermissionError("Job belongs to another user.")
+        self.job_store.update_state(job_id, "cancelled", append_log="Diff rejected by user.", pid=0)
+        updated = self.job_store.get_job(job_id)
+        if updated:
+            self._emit("job_update", {"job_id": job_id, "user_id": job["user_id"], "state": updated["state"], "kind": updated["kind"]}, broadcast=True)
+        return updated
+
+    def _set_component_status(self, name: str, state: str, last_error: str = "") -> None:
+        with self._status_lock:
+            self._component_status[name] = {"state": state, "last_error": last_error}
+
+    def get_status(self) -> dict[str, Any]:
+        with self._status_lock:
+            comps = {k: dict(v) for k, v in self._component_status.items()}
+        overall = "degraded" if any(v["state"] == "failed" for v in comps.values()) else "ok"
+        return {"status": overall, "components": comps}
+
     def reindex_knowledge(self, user_id: str = "default") -> int:
         sess = self.get_session(user_id)
         kdir = knowledge_dir(self.cfg)
         indexer = KnowledgeIndexer(
-            knowledge_dir=kdir,
             collection=sess.memory.kb_collection,
-            manifest_path=sess.ctx.memory_dir / "kb_manifest.json",
+            kb_dir=kdir,
         )
-        return indexer.sync()
+        stats = indexer.sync()
+        return int(stats.get("added", 0) + stats.get("updated", 0))
 
     def handle_command(
         self, command_text: str, user_id: str = "default"
@@ -544,6 +682,8 @@ class CoreRuntime:
             final_response = ""
             streamed_tokens = False
             turn_tainted = False
+            import uuid as _uuid
+            turn_id = _uuid.uuid4().hex[:12]
             registry = sess.tool_registry
             use_native = (
                 hasattr(sess.llm, "resolve_tool_mode")
@@ -676,11 +816,33 @@ class CoreRuntime:
                                 event_callback,
                             )
                             spec = registry.resolve(tool_name)
+                            decision_label = (
+                                sess.policy.decide(
+                                    spec, tool_args, origin=origin, tainted=turn_tainted
+                                )
+                                if spec is not None
+                                else "DENY"
+                            )
                             route, tool_output = registry.dispatch(
                                 tool_name,
                                 tool_args,
                                 origin=origin,
                                 tainted=turn_tainted,
+                            )
+                            approver = (
+                                sess.ctx.user_id
+                                if (decision_label == "ASK" and "Denied" not in tool_output and "denied" not in tool_output.lower())
+                                else ("policy" if decision_label in ("ALLOW", "DENY") else "denied")
+                            )
+                            sess.audit_logger.record(
+                                turn_id=turn_id,
+                                origin=origin,
+                                tool=tool_name,
+                                args=tool_args,
+                                tainted=turn_tainted,
+                                decision=decision_label,
+                                approver=approver,
+                                result_summary=tool_output,
                             )
                             trust_level = (
                                 spec.trust_level if spec is not None else "untrusted"
@@ -796,22 +958,38 @@ class CoreRuntime:
         def _bg_index():
             try:
                 self.reindex_knowledge(user_id="default")
+                self._set_component_status("indexer", "ok", "")
             except Exception as e:
-                logger.warning("Background knowledge indexing skipped: %s", e)
+                logger.error("Background knowledge indexing failed: %s", e)
+                self._set_component_status("indexer", "failed", str(e))
+                self._emit("system_warning", {"component": "indexer", "error": str(e)}, broadcast=True)
 
         self.supervisor.start_background("kb_indexer", target=_bg_index)
-        self.job_service.start()
+
+        try:
+            self.job_service.start()
+            self._set_component_status("job_service", "ok", "")
+        except Exception as e:
+            logger.error("JobService failed to start: %s", e)
+            self._set_component_status("job_service", "failed", str(e))
+            self._emit("system_warning", {"component": "job_service", "error": str(e)}, broadcast=True)
 
         if bool(self.cfg.get("assistant", {}).get("enable_proactive_daemon", False)):
             from core.egress import EgressGate
             from services import proactive_daemon_loop
 
             if EgressGate.from_config(self.cfg).is_online_allowed(purpose="proactive_daemon"):
-                self.supervisor.start_background(
-                    "proactive_daemon",
-                    target=proactive_daemon_loop,
-                    args=(self, self.cfg, self.supervisor.stop_event),
-                )
+                try:
+                    self.supervisor.start_background(
+                        "proactive_daemon",
+                        target=proactive_daemon_loop,
+                        args=(self, self.cfg, self.supervisor.stop_event),
+                    )
+                    self._set_component_status("proactive", "ok", "")
+                except Exception as e:
+                    logger.error("Proactive daemon failed to start: %s", e)
+                    self._set_component_status("proactive", "failed", str(e))
+                    self._emit("system_warning", {"component": "proactive", "error": str(e)}, broadcast=True)
 
     def shutdown(self) -> None:
         self.confirm_broker.close()

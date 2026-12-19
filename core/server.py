@@ -350,9 +350,9 @@ class DaemonServer:
                         q: queue.Queue[Optional[tuple[str, dict[str, Any]]]] = queue.Queue()
 
                         def on_global_event(ev_type: str, data: dict[str, Any]) -> None:
-                            if ev_type not in ("reminder_due", "job_update"):
+                            if ev_type not in ("reminder_due", "job_update", "system_warning"):
                                 return
-                            if (data or {}).get("user_id") != uid:
+                            if ev_type != "system_warning" and (data or {}).get("user_id") != uid:
                                 return
                             q.put((ev_type, data))
 
@@ -381,7 +381,18 @@ class DaemonServer:
                             server_ref.runtime.remove_listener(on_global_event)
                         return
 
-                    if path == "/models":
+                    if path == "/status":
+                        self._send_json(200, server_ref.runtime.get_status())
+                    elif path == "/audit":
+                        limit = int(query.get("limit", ["50"])[0])
+                        self._send_json(
+                            200,
+                            {
+                                "user_id": uid,
+                                "records": server_ref.runtime.tail_audit(user_id=uid, limit=limit),
+                            },
+                        )
+                    elif path == "/models":
                         self._send_json(200, server_ref.runtime.list_models(user_id=uid))
                     elif path == "/personas":
                         self._send_json(200, server_ref.runtime.list_personas(user_id=uid))
@@ -530,6 +541,36 @@ class DaemonServer:
                     if path.startswith("/jobs/") and path.endswith("/cancel"):
                         job_id = path[len("/jobs/") : -len("/cancel")].strip("/")
                         job = server_ref.runtime.cancel_job(job_id, user_id=uid)
+                        if job is None:
+                            self._send_json(404, {"error": "not found"})
+                        else:
+                            self._send_json(200, job)
+                        return
+
+                    if path.startswith("/jobs/") and path.endswith("/approve"):
+                        job_id = path[len("/jobs/") : -len("/approve")].strip("/")
+                        try:
+                            job = server_ref.runtime.approve_job(
+                                job_id, user_id=uid, is_admin=(auth_role == "admin")
+                            )
+                        except PermissionError:
+                            self._send_json(403, {"error": "forbidden"})
+                            return
+                        if job is None:
+                            self._send_json(404, {"error": "not found"})
+                        else:
+                            self._send_json(200, job)
+                        return
+
+                    if path.startswith("/jobs/") and path.endswith("/reject"):
+                        job_id = path[len("/jobs/") : -len("/reject")].strip("/")
+                        try:
+                            job = server_ref.runtime.reject_job(
+                                job_id, user_id=uid, is_admin=(auth_role == "admin")
+                            )
+                        except PermissionError:
+                            self._send_json(403, {"error": "forbidden"})
+                            return
                         if job is None:
                             self._send_json(404, {"error": "not found"})
                         else:

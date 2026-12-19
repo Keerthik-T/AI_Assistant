@@ -207,6 +207,10 @@ def run_coding_job(
                     f"Write to sensitive path '{rel_posix}' requires explicit confirmation."
                 )
         p.parent.mkdir(parents=True, exist_ok=True)
+        if p.exists() and p.is_file():
+            from core.audit import UndoStore
+
+            UndoStore(UserContext(user_id=user_id).root).snapshot(p)
         p.write_text(content, encoding="utf-8")
         return "write_file", f"Wrote {rel_posix}"
 

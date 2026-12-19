@@ -62,9 +62,11 @@ DEFAULT_CONFIG = {
     },
     "network": {
         "mode": "auto",
+        "trusted_hosts": [],
     },
     "sandbox": {
         "mode": "strict",
+        "backend": "native",
     },
     "routing": {
         "local_only": ["email", "project", "memory"],
@@ -202,6 +204,10 @@ def load_config(config_path: str = "config.yaml") -> dict:
 def get_config(config_path: str = "config.yaml", force_reload: bool = False) -> dict:
     """Return cached configuration, loading and validating once."""
     global _CONFIG_CACHE, _CONFIG_CACHE_PATH
+    if config_path == "config.yaml":
+        env_cfg = os.environ.get("FURINAOS_CONFIG", "").strip()
+        if env_cfg:
+            config_path = env_cfg
     resolved = (
         config_path
         if os.path.isabs(config_path)

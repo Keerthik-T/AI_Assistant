@@ -31,16 +31,24 @@ SHELLS_AND_INTERPRETERS = frozenset(
 )
 
 
-def resolve_executable(cmd_string: str) -> tuple[str, str, bool]:
-    """Resolve first token via shutil.which, normalize basename, and flag shells/interpreters."""
+SHELLS_ONLY = frozenset({"bash", "sh", "zsh", "fish", "cmd", "powershell", "pwsh"})
+INLINE_CODE_FLAGS = frozenset({"-c", "-e", "--eval", "-p", "-command", "/c", "/k"})
+
+
+def _split_cmd_argv(cmd_string: str) -> list[str]:
     raw = (cmd_string or "").strip()
     if not raw:
-        return "", "", False
+        return []
     try:
         use_posix = os.name != "nt" and ":\\" not in raw
-        tokens = shlex.split(raw, posix=use_posix)
+        return shlex.split(raw, posix=use_posix)
     except ValueError:
-        tokens = raw.split()
+        return raw.split()
+
+
+def resolve_executable(cmd_string: str) -> tuple[str, str, bool]:
+    """Resolve first token via shutil.which, normalize basename, and flag shells/interpreters."""
+    tokens = _split_cmd_argv(cmd_string)
     if not tokens:
         return "", "", False
     first = tokens[0].strip("\"'")
@@ -55,6 +63,28 @@ def resolve_executable(cmd_string: str) -> tuple[str, str, bool]:
         norm = norm[:-4]
     is_shell = norm in SHELLS_AND_INTERPRETERS or norm.startswith("python3")
     return resolved, norm, is_shell
+
+
+def is_denied_job_interpreter(cmd_string: str) -> bool:
+    """Return True if cmd_string is a shell, env-wrapped shell, or interpreter with inline-code flags."""
+    argv = _split_cmd_argv(cmd_string)
+    if not argv:
+        return True
+    _, norm, is_shell_or_interp = resolve_executable(cmd_string)
+    if norm in SHELLS_ONLY:
+        return True
+    if is_shell_or_interp:
+        for arg in argv[1:]:
+            low = arg.casefold()
+            if low in INLINE_CODE_FLAGS or low.startswith("--eval="):
+                return True
+        if norm == "env":
+            for arg in argv[1:]:
+                if not arg.startswith("-"):
+                    _, sub_norm, sub_is_interp = resolve_executable(arg)
+                    if sub_is_interp or sub_norm in SHELLS_ONLY:
+                        return True
+    return False
 
 
 def _truncate_preview(text: Any, limit: int = _CONTENT_PREVIEW_LIMIT) -> str:
@@ -147,8 +177,11 @@ class PermissionPolicy:
 
         if spec.name == "execute":
             cmd = coerce_arg(args, "command", 0, "").strip()
+            cmd_argv = _split_cmd_argv(cmd)
+            if not cmd_argv:
+                return False
             return any(
-                cmd == g[len("exec:") :] or cmd.startswith(g[len("exec:") :] + " ")
+                cmd_argv == _split_cmd_argv(g[len("exec:") :])
                 for g in grant_list
                 if g.startswith("exec:")
             )
@@ -173,8 +206,7 @@ class PermissionPolicy:
         if origin == "job":
             if spec.name == "execute":
                 cmd_str = coerce_arg(args, "command", 0, "")
-                _, _, is_shell = resolve_executable(cmd_str)
-                if is_shell:
+                if is_denied_job_interpreter(cmd_str):
                     return "DENY"
             return "ALLOW" if self._job_has_grant(spec, args, grants) else "DENY"
 

@@ -78,8 +78,13 @@ def execute_job(store: JobStore, job_id: str) -> int:
             return 0
 
         if kind == "coding":
-            from core.coding_agent import run_coding_job
+            import os
+            from config_loader import get_config
+            from core.coding_agent import LocalCodingAdapter, run_coding_job
             from core.projects import ProjectRegistry, ProjectSpec
+            from core.user_context import UserContext
+            from providers.registry import get_provider_registry
+            from settings_store import SettingsStore
 
             proj_name = str(params.get("project_name", ""))
             spec = ProjectRegistry().get(proj_name) if proj_name else None
@@ -89,21 +94,65 @@ def execute_job(store: JobStore, job_id: str) -> int:
                     path=str(params.get("project_path", "")),
                     test_command=str(params.get("test_command", "")),
                 )
-            if spec.test_command and not _check_exec_grant(spec.test_command, grants):
-                store.update_state(
-                    job_id,
-                    "failed",
-                    append_log=f"Denied: missing exec: grant for test_command '{spec.test_command}'.",
-                    pid=0,
-                )
-                return 1
+
+            cfg = get_config()
+            adapter = None
+            hook_spec = os.environ.get("FURINAOS_CODING_ADAPTER", "").strip()
+            if hook_spec and ":" in hook_spec:
+                import importlib
+
+                mod_name, fn_name = hook_spec.split(":", 1)
+                adapter = getattr(importlib.import_module(mod_name), fn_name)()
+            if adapter is None:
+                llm_cfg = dict(cfg.get("llm") or {})
+                provider_id = str(llm_cfg.get("provider", "ollama"))
+                model_name = str(llm_cfg.get("model", "gemma4:e2b"))
+                user_settings = SettingsStore(path=UserContext(job["user_id"]).settings_path)
+                if user_settings.get("model"):
+                    model_name = str(user_settings.get("model"))
+                provider = get_provider_registry().create(provider_id, llm_cfg)
+                adapter = LocalCodingAdapter(provider=provider, model=model_name)
+
             res = run_coding_job(
                 spec,
                 task=str(params.get("task", "")),
+                adapter=adapter,
                 grants=grants,
                 job_id=job_id,
                 user_id=job["user_id"],
+                approve_diff=False,
             )
+            if res.get("status") == "failed":
+                store.update_state(job_id, "failed", append_log=f"Coding job failed: {res}", pid=0)
+                return 1
+            if res.get("diff_summary"):
+                import subprocess
+
+                wt = res.get("worktree_path", "")
+                st_proc = subprocess.run(
+                    ["git", "-C", str(wt), "diff", "--stat", "HEAD~1", "HEAD"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                diffstat = (st_proc.stdout or "").strip() or res["diff_summary"]
+                store.update_params(
+                    job_id,
+                    {
+                        "worktree_path": wt,
+                        "branch": res.get("branch", ""),
+                        "patch_path": res.get("patch_path", ""),
+                        "commit_sha": res.get("commit_sha", ""),
+                        "diffstat": diffstat,
+                    },
+                )
+                store.update_state(
+                    job_id,
+                    "waiting_approval",
+                    append_log=f"Coding diff ready for approval ({res.get('branch', '')}).",
+                    pid=0,
+                )
+                return 0
             store.update_state(job_id, "succeeded", append_log=f"Coding job finished: {res}", pid=0)
             return 0
 

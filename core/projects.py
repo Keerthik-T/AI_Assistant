@@ -100,18 +100,10 @@ def _load_gitignore_spec(project_root: Path):
     gi = project_root / ".gitignore"
     if not gi.exists():
         return None
-    lines = gi.read_text(encoding="utf-8", errors="replace").splitlines()
-    try:
-        import pathspec  # type: ignore
+    import pathspec
 
-        return pathspec.PathSpec.from_lines("gitignore", lines)
-    except ImportError:
-        patterns = []
-        for line in lines:
-            s = line.strip()
-            if s and not s.startswith("#"):
-                patterns.append(s.rstrip("/"))
-        return patterns
+    lines = gi.read_text(encoding="utf-8", errors="replace").splitlines()
+    return pathspec.PathSpec.from_lines("gitignore", lines)
 
 
 def _is_secret_file(rel_path: Path) -> bool:

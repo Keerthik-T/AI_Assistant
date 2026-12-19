@@ -1,4 +1,4 @@
-"""Subprocess sandbox with scrubbed env, process-tree kill, output cap, and OS net=none."""
+"""Subprocess sandbox with scrubbed env, process-tree kill, output cap, and net+fs confinement."""
 
 import logging
 import os
@@ -13,25 +13,42 @@ import psutil
 logger = logging.getLogger("furinaos")
 
 VALID_SANDBOX_MODES = frozenset({"strict", "confirm", "off"})
+VALID_SANDBOX_BACKENDS = frozenset({"native", "docker", "podman"})
 
 
 class SandboxUnavailableError(PermissionError):
     """Raised when sandbox.mode=strict cannot enforce requested isolation on this OS."""
 
 
-def can_enforce_net_none() -> bool:
-    """Return True if this OS has a working mechanism to deny network access for a child process."""
+def probe_sandbox_capabilities(backend: str = "native") -> tuple[bool, bool]:
+    """Return (net_enforced, fs_confined) for the selected sandbox backend on this host."""
+    eff_backend = (backend or "native").strip().lower()
+    if eff_backend in ("docker", "podman"):
+        if not shutil.which(eff_backend):
+            return False, False
+        try:
+            p = subprocess.run(
+                [eff_backend, "info"],
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
+            ok = p.returncode == 0
+            return ok, ok
+        except Exception:
+            return False, False
+
     if sys.platform.startswith("linux"):
         if shutil.which("bwrap"):
             try:
                 p = subprocess.run(
-                    ["bwrap", "--unshare-net", "--ro-bind", "/", "/", "true"],
+                    ["bwrap", "--unshare-net", "--ro-bind", "/", "/", "--die-with-parent", "true"],
                     capture_output=True,
                     timeout=3.0,
                     check=False,
                 )
                 if p.returncode == 0:
-                    return True
+                    return True, True
             except Exception:
                 pass
         if shutil.which("unshare"):
@@ -43,10 +60,11 @@ def can_enforce_net_none() -> bool:
                     check=False,
                 )
                 if p.returncode == 0:
-                    return True
+                    return True, False
             except Exception:
                 pass
-        return False
+        return False, False
+
     if sys.platform == "darwin" and shutil.which("sandbox-exec"):
         try:
             p = subprocess.run(
@@ -55,10 +73,18 @@ def can_enforce_net_none() -> bool:
                 timeout=3.0,
                 check=False,
             )
-            return p.returncode == 0
+            ok = p.returncode == 0
+            return ok, ok
         except Exception:
-            return False
-    return False
+            return False, False
+
+    return False, False
+
+
+def can_enforce_net_none(backend: str = "native") -> bool:
+    """Return True if network denial can be enforced."""
+    net_ok, _ = probe_sandbox_capabilities(backend=backend)
+    return net_ok
 
 
 def _kill_process_tree(pid: int) -> None:
@@ -100,43 +126,58 @@ def _build_scrubbed_env(
     return env
 
 
-def _wrap_net_none_cmd(cmd: list[str], cwd: Path) -> list[str]:
+def _wrap_confined_cmd(
+    cmd: list[str],
+    cwd: Path,
+    backend: str,
+    net_enforced: bool,
+    fs_confined: bool,
+) -> list[str]:
+    if backend in ("docker", "podman"):
+        return [
+            backend,
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--read-only",
+            "--user",
+            "65534:65534",
+            "-v",
+            f"{cwd}:{cwd}",
+            "-w",
+            str(cwd),
+            "python:3.12-slim",
+            *cmd,
+        ]
     if sys.platform.startswith("linux"):
-        if shutil.which("bwrap"):
+        if fs_confined and shutil.which("bwrap"):
             return [
                 "bwrap",
-                "--unshare-net",
+                "--ro-bind",
+                "/",
+                "/",
                 "--bind",
                 str(cwd),
                 str(cwd),
-                "--ro-bind",
-                "/usr",
-                "/usr",
-                "--ro-bind-try",
-                "/bin",
-                "/bin",
-                "--ro-bind-try",
-                "/lib",
-                "/lib",
-                "--ro-bind-try",
-                "/lib64",
-                "/lib64",
-                "--proc",
-                "/proc",
-                "--dev",
-                "/dev",
+                "--tmpfs",
+                str(Path.home()),
+                "--unshare-net",
+                "--die-with-parent",
                 "--",
                 *cmd,
             ]
-        if shutil.which("unshare"):
+        if net_enforced and shutil.which("unshare"):
             return ["unshare", "-n", "--", *cmd]
     if sys.platform == "darwin" and shutil.which("sandbox-exec"):
-        return [
-            "sandbox-exec",
-            "-p",
-            "(version 1)(allow default)(deny network*)",
-            *cmd,
-        ]
+        profile = (
+            "(version 1)"
+            "(deny default)"
+            "(allow process*)"
+            f'(allow file-read* (subpath "/System")(subpath "/usr")(subpath "/Library")(subpath "/bin")(subpath "/sbin")(subpath "/private/var")(subpath "/dev")(subpath "{cwd}"))'
+            f'(allow file-write* (subpath "{cwd}")(subpath "/dev"))'
+        )
+        return ["sandbox-exec", "-p", profile, *cmd]
     return cmd
 
 
@@ -147,34 +188,53 @@ def run_sandboxed(
     env_allowlist: Optional[Iterable[str]] = None,
     net: str = "none",
     mode: str = "strict",
+    backend: str = "native",
     confirm_callback: Optional[Callable[[str, str], bool]] = None,
     output_cap: int = 262144,
 ) -> dict[str, Any]:
-    """Execute cmd in cwd with scrubbed env, timeout tree-kill, output cap, and OS net=none."""
+    """Execute cmd in cwd with scrubbed env, timeout tree-kill, output cap, and net+fs confinement."""
     work_dir = Path(cwd).resolve()
     eff_mode = (mode or "strict").strip().lower()
     if eff_mode not in VALID_SANDBOX_MODES:
         eff_mode = "strict"
+    eff_backend = (backend or "native").strip().lower()
+    if eff_backend not in VALID_SANDBOX_BACKENDS:
+        eff_backend = "native"
 
     net_enforced = False
+    fs_confined = False
     actual_cmd = list(cmd)
-    if net == "none" and eff_mode != "off":
-        if can_enforce_net_none():
-            actual_cmd = _wrap_net_none_cmd(actual_cmd, work_dir)
-            net_enforced = True
-        else:
+
+    if eff_mode != "off":
+        net_enforced, fs_confined = probe_sandbox_capabilities(backend=eff_backend)
+        needs_net = net == "none"
+        fully_confined = (not needs_net or net_enforced) and fs_confined
+        if not fully_confined:
+            missing = []
+            if needs_net and not net_enforced:
+                missing.append("net_enforced=False")
+            if not fs_confined:
+                missing.append("fs_confined=False")
+            detail = ", ".join(missing)
             if eff_mode == "strict":
                 raise SandboxUnavailableError(
-                    "Sandbox network denial (net=none) cannot be enforced on this OS under sandbox.mode=strict; refusing unsandboxed execution."
+                    f"Sandbox strict mode refused execution ({detail}) on {sys.platform}/{eff_backend}."
                 )
             if eff_mode == "confirm":
                 if confirm_callback is None or not confirm_callback(
-                    "Confirm Unsandboxed Execution",
-                    f"Network denial cannot be enforced on this OS ({sys.platform}). Run unsandboxed?\nCommand: {' '.join(cmd)}",
+                    "Confirm Partially Confined Execution",
+                    f"Sandbox cannot enforce full isolation ({detail}; net_enforced={net_enforced}, fs_confined={fs_confined}). Run anyway?\nCommand: {' '.join(cmd)}",
                 ):
                     raise SandboxUnavailableError(
-                        "User denied unsandboxed execution where net=none cannot be enforced."
+                        f"User denied execution where sandbox could not enforce ({detail})."
                     )
+        actual_cmd = _wrap_confined_cmd(
+            actual_cmd,
+            work_dir,
+            backend=eff_backend,
+            net_enforced=net_enforced,
+            fs_confined=fs_confined,
+        )
 
     env = _build_scrubbed_env(work_dir, env_allowlist=env_allowlist)
     proc = subprocess.Popen(
@@ -204,4 +264,5 @@ def run_sandboxed(
         "stderr": (stderr or "")[:output_cap],
         "timed_out": timed_out,
         "net_enforced": net_enforced,
+        "fs_confined": fs_confined,
     }
