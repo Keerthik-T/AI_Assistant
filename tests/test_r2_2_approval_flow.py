@@ -47,8 +47,6 @@ def test_r2_2_coding_job_waiting_approval_and_owner_approve_runs_tests(tmp_path,
         alice_tok = daemon.create_user_token("alice")
         bob_tok = daemon.create_user_token("bob")
 
-        from pathlib import Path
-        pytest_bin = str(Path(sys.executable).with_name("pytest.exe" if sys.platform == "win32" else "pytest"))
         (repo / "test_ok.py").write_text(
             f"from pathlib import Path\ndef test_ok():\n    Path(r'{marker}').write_text('ok')\n",
             encoding="utf-8",
@@ -95,9 +93,9 @@ def test_r2_2_coding_job_waiting_approval_and_owner_approve_runs_tests(tmp_path,
                     "project_name": "toy_repo",
                     "project_path": str(repo),
                     "task": "Add feature.py",
-                    "test_command": f'"{pytest_bin}" -q',
+                    "test_command": f'"{sys.executable}" -m pytest -q',
                 },
-                "grants": [f'exec:"{pytest_bin}" -q'],
+                "grants": [f'exec:"{sys.executable}" -m pytest -q'],
             },
             timeout=5.0,
         )

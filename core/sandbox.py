@@ -197,11 +197,21 @@ def _wrap_confined_cmd(
         if net_enforced and shutil.which("unshare"):
             return ["unshare", "-n", "--", *cmd]
     if sys.platform == "darwin" and shutil.which("sandbox-exec"):
+        extra_reads = sorted(
+            {
+                str(Path(p).resolve())
+                for p in (sys.prefix, sys.exec_prefix, Path(sys.executable).resolve().parent.parent)
+                if p
+            }
+        )
+        extra_subpaths = "".join(f'(subpath "{p}")' for p in extra_reads)
         profile = (
             "(version 1)"
             "(deny default)"
             "(allow process*)"
-            f'(allow file-read* (subpath "/System")(subpath "/usr")(subpath "/Library")(subpath "/bin")(subpath "/sbin")(subpath "/private/var")(subpath "/dev")(subpath "{cwd}"))'
+            "(allow sysctl-read)"
+            "(allow mach-lookup)"
+            f'(allow file-read* (subpath "/System")(subpath "/usr")(subpath "/Library")(subpath "/bin")(subpath "/sbin")(subpath "/opt")(subpath "/private/var")(subpath "/private/tmp")(subpath "/dev")(subpath "{cwd}"){extra_subpaths})'
             f'(allow file-write* (subpath "{cwd}")(subpath "/dev"))'
         )
         return ["sandbox-exec", "-p", profile, *cmd]

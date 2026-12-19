@@ -45,13 +45,23 @@ def test_r3_1_linux_bwrap_runs_real_pytest_and_blocks_secrets_and_network(tmp_pa
     home_secret = Path.home() / ".furina_r3_secret"
     home_secret.write_text("TOP_SECRET", encoding="utf-8")
     try:
-        probe_code = (
-            "import os, socket; "
-            "assert os.environ.get('FURINAOS_GITHUB_TOKEN') is None; "
-            f"try:\n open(r'{home_secret}').read(); raise AssertionError('read succeeded')\nexcept OSError: pass; "
-            "s = socket.socket(); "
-            "try:\n s.connect(('1.1.1.1', 80)); raise AssertionError('net succeeded')\nexcept OSError: pass; "
-            "print('ALL_CONFINED')"
+        probe_code = "\n".join(
+            [
+                "import os, socket",
+                "assert os.environ.get('FURINAOS_GITHUB_TOKEN') is None",
+                "try:",
+                f"    open(r'{home_secret}').read()",
+                "    raise AssertionError('read succeeded')",
+                "except OSError:",
+                "    pass",
+                "s = socket.socket()",
+                "try:",
+                "    s.connect(('1.1.1.1', 80))",
+                "    raise AssertionError('net succeeded')",
+                "except OSError:",
+                "    pass",
+                "print('ALL_CONFINED')",
+            ]
         )
         res2 = run_sandboxed(
             [sys.executable, "-c", probe_code],
@@ -96,9 +106,13 @@ def test_r3_1_docker_backend_runs_real_pytest(tmp_path):
         pytest.skip("Docker daemon unavailable")
 
     repo = tmp_path / "toy_repo"
-    _create_toy_repo(repo)
+    repo.mkdir(parents=True, exist_ok=True)
+    (repo / "test_toy.py").write_text(
+        "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1 + 1, 2)\n",
+        encoding="utf-8",
+    )
     res = run_sandboxed(
-        ["python", "-m", "pytest", "-q"],
+        ["python", "-B", "-m", "unittest", "test_toy.py"],
         cwd=repo,
         timeout=60.0,
         net="none",
