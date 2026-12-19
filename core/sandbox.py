@@ -28,12 +28,13 @@ def probe_sandbox_capabilities(backend: str = "native") -> tuple[bool, bool]:
             return False, False
         try:
             p = subprocess.run(
-                [eff_backend, "info"],
+                [eff_backend, "info", "--format", "{{.OSType}}"],
                 capture_output=True,
+                text=True,
                 timeout=5.0,
                 check=False,
             )
-            ok = p.returncode == 0
+            ok = p.returncode == 0 and (p.stdout or "").strip().lower() == "linux"
             return ok, ok
         except Exception:
             return False, False
@@ -197,22 +198,14 @@ def _wrap_confined_cmd(
         if net_enforced and shutil.which("unshare"):
             return ["unshare", "-n", "--", *cmd]
     if sys.platform == "darwin" and shutil.which("sandbox-exec"):
-        extra_reads = sorted(
-            {
-                str(Path(p).resolve())
-                for p in (sys.prefix, sys.exec_prefix, Path(sys.executable).resolve().parent.parent)
-                if p
-            }
-        )
-        extra_subpaths = "".join(f'(subpath "{p}")' for p in extra_reads)
+        home_dir = str(Path.home().resolve())
         profile = (
             "(version 1)"
-            "(deny default)"
-            "(allow process*)"
-            "(allow sysctl-read)"
-            "(allow mach-lookup)"
-            "(allow file-read-metadata)"
-            f'(allow file-read* (subpath "/System")(subpath "/usr")(subpath "/Library")(subpath "/bin")(subpath "/sbin")(subpath "/opt")(subpath "/etc")(subpath "/private/etc")(subpath "/tmp")(subpath "/var")(subpath "/private/var")(subpath "/private/tmp")(subpath "/dev")(subpath "{cwd}"){extra_subpaths})'
+            "(allow default)"
+            "(deny network*)"
+            f'(deny file-read* (subpath "{home_dir}"))'
+            '(deny file-write* (subpath "/"))'
+            f'(allow file-read* (subpath "{cwd}"))'
             f'(allow file-write* (subpath "{cwd}")(subpath "/private/tmp")(subpath "/tmp")(subpath "/dev"))'
         )
         return ["sandbox-exec", "-p", profile, *cmd]
