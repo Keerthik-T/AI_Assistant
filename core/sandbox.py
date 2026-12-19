@@ -211,8 +211,9 @@ def _wrap_confined_cmd(
             "(allow process*)"
             "(allow sysctl-read)"
             "(allow mach-lookup)"
-            f'(allow file-read* (subpath "/System")(subpath "/usr")(subpath "/Library")(subpath "/bin")(subpath "/sbin")(subpath "/opt")(subpath "/private/var")(subpath "/private/tmp")(subpath "/dev")(subpath "{cwd}"){extra_subpaths})'
-            f'(allow file-write* (subpath "{cwd}")(subpath "/dev"))'
+            "(allow file-read-metadata)"
+            f'(allow file-read* (subpath "/System")(subpath "/usr")(subpath "/Library")(subpath "/bin")(subpath "/sbin")(subpath "/opt")(subpath "/etc")(subpath "/private/etc")(subpath "/tmp")(subpath "/var")(subpath "/private/var")(subpath "/private/tmp")(subpath "/dev")(subpath "{cwd}"){extra_subpaths})'
+            f'(allow file-write* (subpath "{cwd}")(subpath "/private/tmp")(subpath "/tmp")(subpath "/dev"))'
         )
         return ["sandbox-exec", "-p", profile, *cmd]
     return cmd
