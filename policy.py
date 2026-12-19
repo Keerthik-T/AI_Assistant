@@ -97,8 +97,10 @@ def resolve_executable(cmd_string: str) -> tuple[str, str, bool]:
     else:
         base = PurePosixPath(resolved).name
     norm = base.casefold()
-    if norm.endswith(".exe"):
-        norm = norm[:-4]
+    for ext in (".exe", ".cmd", ".bat", ".ps1"):
+        if norm.endswith(ext):
+            norm = norm[: -len(ext)]
+            break
     is_shell = norm in SHELLS_AND_INTERPRETERS or norm.startswith("python3")
     return resolved, norm, is_shell
 
