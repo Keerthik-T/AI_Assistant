@@ -10,12 +10,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_paths_identical_from_different_cwd(tmp_path):
     code = (
-        "import json, paths; "
+        "import json, paths; from core.user_context import UserContext; "
+        "ctx = UserContext('default'); "
         "print(json.dumps({"
         "'root': str(paths.project_root()), "
         "'data': str(paths.data_dir()), "
-        "'mem': str(paths.memory_db_dir()), "
-        "'rem': str(paths.reminders_path())"
+        "'mem': str(ctx.memory_dir), "
+        "'rem': str(ctx.reminders_path)"
         "}))"
     )
     env = os.environ.copy()
@@ -41,12 +42,13 @@ def test_paths_identical_from_different_cwd(tmp_path):
 
 def test_furinaos_home_override(tmp_path, monkeypatch):
     import paths
+    from core.user_context import UserContext
 
     custom = tmp_path / "custom_home"
     monkeypatch.setenv("FURINAOS_HOME", str(custom))
     assert paths.data_dir() == custom.resolve()
     assert paths.models_dir() == (custom / "models").resolve()
-    assert paths.settings_path() == (custom / "settings.json").resolve()
+    assert UserContext("default").settings_path == (custom / "users" / "default" / "settings.json").resolve()
 
 
 def test_memory_db_migration_copies_and_keeps_original(tmp_path):

@@ -21,7 +21,7 @@ def test_real_orchestrator_constructs_and_runs_one_turn(tmp_path, monkeypatch):
 
         assert result["text"] == "Hello from fake Ollama!"
         assert len(state.chat_requests) == 1
-        assert (tmp_path / "conversations.db").exists()
+        assert (tmp_path / "users" / "default" / "conversations.db").exists()
         assert len(orch.chat_history) == 1
     finally:
         server.shutdown()

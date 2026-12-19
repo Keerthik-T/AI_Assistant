@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from config_loader import get_config
-from paths import reminders_path
+from core.user_context import UserContext
 
 
 class ReminderManager:
@@ -16,8 +16,7 @@ class ReminderManager:
 
     def __init__(self, reminders_file: str | None = None, cfg: dict | None = None):
         if reminders_file is None:
-            active_cfg = cfg or get_config()
-            reminders_file = str(reminders_path(active_cfg))
+            reminders_file = str(UserContext(user_id="default").reminders_path)
         elif not os.path.isabs(reminders_file):
             reminders_file = os.path.abspath(reminders_file)
         self.reminders_file = reminders_file

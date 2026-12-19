@@ -5,7 +5,7 @@ import os
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-import requests
+from providers._http import RequestException, Timeout, build_egress_session
 
 from llm_provider import (
     ChatResult,
@@ -64,6 +64,8 @@ class OpenAICompatibleProvider(LLMProvider):
         api_key_env: str = "FURINAOS_OPENAI_API_KEY",
         provider_id: str = "openai_compatible",
         is_local: Optional[bool] = None,
+        api_key: Optional[str] = None,
+        cfg: Optional[dict[str, Any]] = None,
     ) -> None:
         self.base_url = (base_url or "http://127.0.0.1:8080/v1").rstrip("/")
         self.default_model = default_model
@@ -72,18 +74,23 @@ class OpenAICompatibleProvider(LLMProvider):
         self.ctx_len = int(ctx_len)
         self.api_key_env = api_key_env
         self.provider_id = provider_id
+        self._explicit_api_key = api_key
+        self._cfg = cfg
         self.is_local = _is_loopback_url(self.base_url) if is_local is None else bool(is_local)
+
+    def _session(self):
+        return build_egress_session(cfg=self._cfg, purpose="openai_compatible")
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
-        secret = resolve_provider_secret(self.provider_id, self.api_key_env)
+        secret = self._explicit_api_key or resolve_provider_secret(self.provider_id, self.api_key_env)
         if secret:
             headers["Authorization"] = f"Bearer {secret}"
         return headers
 
     def list_models(self) -> list[str]:
         try:
-            resp = requests.get(
+            resp = self._session().get(
                 f"{self.base_url}/models",
                 headers=self._headers(),
                 timeout=min(10.0, self.timeout),
@@ -91,9 +98,9 @@ class OpenAICompatibleProvider(LLMProvider):
             resp.raise_for_status()
             data = resp.json()
             return [str(m["id"]) for m in data.get("data", []) if "id" in m]
-        except requests.Timeout as e:
+        except Timeout as e:
             raise LLMTimeoutError(f"Timed out listing models at {self.base_url}") from e
-        except requests.RequestException as e:
+        except RequestException as e:
             raise LLMUnavailableError(f"Provider unreachable at {self.base_url}: {e}") from e
 
     def capabilities(self, model: str) -> set[str]:
@@ -143,7 +150,7 @@ class OpenAICompatibleProvider(LLMProvider):
             payload["tools"] = tools
 
         try:
-            resp = requests.post(
+            resp = self._session().post(
                 f"{self.base_url}/chat/completions",
                 headers=self._headers(),
                 json=payload,
@@ -151,9 +158,9 @@ class OpenAICompatibleProvider(LLMProvider):
             )
             resp.raise_for_status()
             data = resp.json()
-        except requests.Timeout as e:
+        except Timeout as e:
             raise LLMTimeoutError(f"Chat timed out at {self.base_url}") from e
-        except requests.RequestException as e:
+        except RequestException as e:
             raise LLMUnavailableError(f"Provider unreachable at {self.base_url}: {e}") from e
         except ValueError as e:
             raise LLMProtocolError(f"Invalid JSON from {self.base_url}: {e}") from e
@@ -183,7 +190,7 @@ class OpenAICompatibleProvider(LLMProvider):
     def embed(self, texts: list[str], model: Optional[str] = None) -> list[list[float]]:
         target = model or self.default_model
         try:
-            resp = requests.post(
+            resp = self._session().post(
                 f"{self.base_url}/embeddings",
                 headers=self._headers(),
                 json={"model": target, "input": texts},
@@ -193,7 +200,7 @@ class OpenAICompatibleProvider(LLMProvider):
             data = resp.json()
             items = sorted(data.get("data") or [], key=lambda x: x.get("index", 0))
             return [list(map(float, item["embedding"])) for item in items]
-        except requests.Timeout as e:
+        except Timeout as e:
             raise LLMTimeoutError(f"Embeddings timed out at {self.base_url}") from e
-        except requests.RequestException as e:
+        except RequestException as e:
             raise LLMUnavailableError(f"Embeddings unreachable at {self.base_url}: {e}") from e

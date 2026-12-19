@@ -19,6 +19,8 @@ class FakeOllamaState:
         self.next_tool_calls: list[dict[str, Any]] = []
         self.delay_seconds: float = 0.0
         self.stream_response: bool = False
+        self.stream_chunks: list[str] = []
+        self.stream_chunk_delay: float = 0.0
 
 
 def start_fake_ollama_server():
@@ -70,6 +72,27 @@ def start_fake_ollama_server():
                     return
                 if body.get("keep_alive") == 0 and not body.get("messages"):
                     self._send_json(200, {"model": model, "message": {"role": "assistant", "content": ""}})
+                    return
+                if body.get("stream") and (state.stream_response or state.stream_chunks):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    self.wfile.flush()
+                    chunks = state.stream_chunks or [state.next_reply]
+                    for idx, chunk in enumerate(chunks):
+                        line = json.dumps(
+                            {"model": model, "message": {"role": "assistant", "content": chunk}, "done": False}
+                        ) + "\n"
+                        self.wfile.write(line.encode("utf-8"))
+                        self.wfile.flush()
+                        if state.stream_chunk_delay > 0 and idx < len(chunks) - 1:
+                            time.sleep(state.stream_chunk_delay)
+                    done_line = json.dumps(
+                        {"model": model, "message": {"role": "assistant", "content": ""}, "done": True}
+                    ) + "\n"
+                    self.wfile.write(done_line.encode("utf-8"))
+                    self.wfile.flush()
                     return
                 msg: dict[str, Any] = {
                     "role": "assistant",

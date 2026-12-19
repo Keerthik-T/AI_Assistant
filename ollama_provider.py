@@ -5,7 +5,12 @@ import os
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-import requests
+from providers._http import (
+    ConnectTimeout,
+    RequestException,
+    Timeout,
+    build_egress_session,
+)
 
 from llm_provider import (
     ChatResult,
@@ -50,6 +55,7 @@ class OllamaProvider(LLMProvider):
         num_ctx: int = 4096,
         temperature: float = 0.7,
         default_model: str = "gemma4:e2b",
+        cfg: Optional[dict[str, Any]] = None,
     ) -> None:
         self.base_url = normalize_ollama_host(host)
         self.connect_timeout = float(connect_timeout)
@@ -58,6 +64,10 @@ class OllamaProvider(LLMProvider):
         self.num_ctx = int(num_ctx)
         self.temperature = float(temperature)
         self.default_model = default_model
+        self._cfg = cfg
+
+    def _session(self):
+        return build_egress_session(cfg=self._cfg, purpose="ollama")
 
     def _timeout(self) -> tuple[float, float]:
         return (self.connect_timeout, self.read_timeout)
@@ -70,14 +80,14 @@ class OllamaProvider(LLMProvider):
     def list_models(self) -> list[str]:
         url = f"{self.base_url}/api/tags"
         try:
-            resp = requests.get(url, timeout=self._timeout())
-        except requests.ConnectTimeout as e:
+            resp = self._session().get(url, timeout=self._timeout())
+        except ConnectTimeout as e:
             raise self._unreachable_error(e) from e
-        except requests.Timeout as e:
+        except Timeout as e:
             raise LLMTimeoutError(
                 f"Timed out listing Ollama models at {self.base_url}."
             ) from e
-        except requests.RequestException as e:
+        except RequestException as e:
             raise self._unreachable_error(e) from e
 
         if resp.status_code != 200:
@@ -101,16 +111,16 @@ class OllamaProvider(LLMProvider):
     def capabilities(self, model: str) -> set[str]:
         url = f"{self.base_url}/api/show"
         try:
-            resp = requests.post(
+            resp = self._session().post(
                 url, json={"model": model}, timeout=self._timeout()
             )
-        except requests.ConnectTimeout as e:
+        except ConnectTimeout as e:
             raise self._unreachable_error(e) from e
-        except requests.Timeout as e:
+        except Timeout as e:
             raise LLMTimeoutError(
                 f"Timed out inspecting model '{model}' at {self.base_url}."
             ) from e
-        except requests.RequestException as e:
+        except RequestException as e:
             raise self._unreachable_error(e) from e
 
         if resp.status_code == 404:
@@ -161,12 +171,12 @@ class OllamaProvider(LLMProvider):
         """Best-effort unload of a previous model using keep_alive: 0."""
         url = f"{self.base_url}/api/chat"
         try:
-            requests.post(
+            self._session().post(
                 url,
                 json={"model": model, "messages": [], "stream": False, "keep_alive": 0},
                 timeout=self._timeout(),
             )
-        except requests.RequestException:
+        except RequestException:
             pass
 
     @staticmethod
@@ -203,6 +213,7 @@ class OllamaProvider(LLMProvider):
         opts = dict(options or {})
         model = str(opts.pop("model", None) or self.default_model)
         stream = bool(opts.pop("stream", False))
+        on_chunk = opts.pop("on_chunk", None)
         keep_alive = opts.pop("keep_alive", self.keep_alive)
         req_options = {
             "temperature": float(opts.pop("temperature", self.temperature)),
@@ -222,16 +233,16 @@ class OllamaProvider(LLMProvider):
 
         url = f"{self.base_url}/api/chat"
         try:
-            resp = requests.post(
+            resp = self._session().post(
                 url, json=payload, timeout=self._timeout(), stream=stream
             )
-        except requests.ConnectTimeout as e:
+        except ConnectTimeout as e:
             raise self._unreachable_error(e) from e
-        except requests.Timeout as e:
+        except Timeout as e:
             raise LLMTimeoutError(
                 f"Ollama /api/chat timed out for model '{model}'."
             ) from e
-        except requests.RequestException as e:
+        except RequestException as e:
             raise self._unreachable_error(e) from e
 
         if resp.status_code == 404:
@@ -249,7 +260,7 @@ class OllamaProvider(LLMProvider):
             chunks_text = []
             tool_calls: list[dict[str, Any]] = []
             last_meta: dict[str, Any] = {}
-            for line in resp.iter_lines(decode_unicode=True):
+            for line in resp.iter_lines(chunk_size=1, decode_unicode=True):
                 if not line:
                     continue
                 try:
@@ -260,7 +271,10 @@ class OllamaProvider(LLMProvider):
                     ) from e
                 msg = chunk.get("message") or {}
                 if msg.get("content"):
-                    chunks_text.append(str(msg["content"]))
+                    piece = str(msg["content"])
+                    chunks_text.append(piece)
+                    if on_chunk is not None:
+                        on_chunk(piece)
                 if msg.get("tool_calls"):
                     tool_calls.extend(self._normalize_tool_calls(msg["tool_calls"]))
                 last_meta = chunk
@@ -293,7 +307,7 @@ class OllamaProvider(LLMProvider):
         target = model or self.default_model
         url = f"{self.base_url}/api/embed"
         try:
-            resp = requests.post(
+            resp = self._session().post(
                 url,
                 json={"model": target, "input": texts},
                 timeout=self._timeout(),
@@ -302,7 +316,7 @@ class OllamaProvider(LLMProvider):
                 # Older Ollama fallback: /api/embeddings (single prompt at a time)
                 vectors: list[list[float]] = []
                 for text in texts:
-                    r2 = requests.post(
+                    r2 = self._session().post(
                         f"{self.base_url}/api/embeddings",
                         json={"model": target, "prompt": text},
                         timeout=self._timeout(),
@@ -313,7 +327,7 @@ class OllamaProvider(LLMProvider):
             resp.raise_for_status()
             data = resp.json()
             return [list(map(float, vec)) for vec in (data.get("embeddings") or [])]
-        except requests.Timeout as e:
+        except Timeout as e:
             raise LLMTimeoutError(f"Ollama embed timed out at {self.base_url}.") from e
-        except requests.RequestException as e:
+        except RequestException as e:
             raise self._unreachable_error(e) from e

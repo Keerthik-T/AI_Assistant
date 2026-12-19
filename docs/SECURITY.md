@@ -39,3 +39,23 @@
 | `post_linkedin` | `WRITE` | No | `browser` | `ALLOW` | `ASK` (tainted warning) | `DENY` |
 | `watch_youtube` | `SAFE` | Yes | `network` | `ALLOW` | `ASK` (network egress) | `DENY` |
 | `push_github` | `DESTRUCTIVE` | No | `network` | `ASK` (shows content preview) | `DENY` | `DENY` |
+
+## API
+
+- **Per-User Bearer Tokens**: Tokens are generated with `secrets.token_urlsafe(32)`, stored only as SHA-256 hashes in `<data_dir>/tokens.json`, and verified with `secrets.compare_digest`. Create a user token with `furinaos user add <id>` (printed once; pass `--admin` for an optional admin token).
+- **Identity Derivation**: For standard user tokens (`role="user"`), the acting `user_id` is derived strictly from the token; `X-Furina-User` headers and `user_id` query/body parameters are ignored. Only `role="admin"` tokens may act on behalf of another `user_id`.
+- **Event Isolation**: `POST /chat` streams only the caller's turn events via the per-call `event_callback` (including `confirmation_request` and `confirmation_timeout`). `GET /events` streams only `reminder_due` and `job_update` events filtered to the authenticated user.
+- **Confirmation Ownership**: `POST /confirmations/<id>` verifies the answering token belongs to the user who initiated the confirmation request (or an admin token), returning `403 Forbidden` otherwise.
+- **Endpoint Hardening**:
+  - `POST /chat` forces `origin="user"` regardless of client input.
+  - `POST /history/export` ignores client-supplied paths and writes only to `<user_root>/exports/<timestamp>.json`.
+  - Request bodies are capped at 1 MB (`413 Payload Too Large` above limit), and unhandled errors return generic messages to clients while logging details server-side.
+  - `DaemonLock` acquires `<data_dir>/daemon.lock` atomically with `os.open(..., os.O_CREAT | os.O_EXCL)` and validates `psutil.Process(pid).create_time()` to handle PID reuse.
+  - On Windows, file permissions (`0600`) are not enforced by `os.chmod`; a warning is logged and `keyring` storage is preferred when available.
+
+## Egress, Sandbox & Executable Resolution
+
+- **Centralized Egress Gate**: All outbound HTTP, search, transcript, and model download calls route through `core/egress.py` (`EgressSession` / `build_egress_session`) and `providers/_http.py`. Loopback hosts are allowed offline; non-loopback hosts raise `EgressBlockedError` under `network.mode=offline`.
+- **Data-Class Routing**: `routing.local_only` (`[email, project, memory]`) blocks non-local providers when the turn context includes a local-only class unless explicitly listed in `routing.allow_remote`.
+- **Sandbox (`core/sandbox.py`)**: Subprocess test/maintenance runs scrub environment variables (allowlist only, `HOME`/`TEMP` inside worktree), enforce output caps and `psutil` process-tree kills, and enforce `sandbox.mode: strict | confirm | off` (refusing unsandboxed `net=none` runs under `strict` on platforms without OS network denial such as Windows).
+- **`execute` Resolution**: Replaces name-based blocklists with `shutil.which` + normalized basename resolution (`strip .exe`, case-fold). Shells and interpreters (`bash`, `sh`, `zsh`, `fish`, `cmd`, `powershell`, `pwsh`, `python`, `perl`, `ruby`, `node`, `env`) are **DENY**ed on tainted turns and `job` origin (even with `exec:` grants), and **ASK** with the resolved absolute path shown on untainted user turns.

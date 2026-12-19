@@ -43,11 +43,6 @@ def models_dir() -> Path:
     return data_dir() / "models"
 
 
-def settings_path() -> Path:
-    """Return the mutable user settings JSON path inside data_dir."""
-    return data_dir() / "settings.json"
-
-
 def knowledge_dir(cfg: Optional[dict] = None) -> Path:
     """Return the knowledge base directory."""
     rel = (cfg or {}).get("paths", {}).get("knowledge_dir", "knowledge")
@@ -81,26 +76,6 @@ def migrate_memory_db_if_needed(
     shutil.copytree(source, target, dirs_exist_ok=True)
     logger.info("Migrated memory_db by copying from %s to %s", source, target)
     return True
-
-
-def memory_db_dir(cfg: Optional[dict] = None) -> Path:
-    """Return the ChromaDB directory, preferring data_dir unless an absolute path is configured."""
-    configured = (cfg or {}).get("paths", {}).get("memory_db", "memory_db")
-    p = Path(configured).expanduser()
-    if p.is_absolute():
-        return p.resolve()
-    return (data_dir() / p).resolve()
-
-
-def reminders_path(cfg: Optional[dict] = None) -> Path:
-    """Return the reminders JSON file path."""
-    configured = (cfg or {}).get("paths", {}).get(
-        "reminders_file", "memory_db/reminders.json"
-    )
-    p = Path(configured).expanduser()
-    if p.is_absolute():
-        return p.resolve()
-    return (data_dir() / p).resolve()
 
 
 def resolve_model_file(filename_or_path: str) -> tuple[Optional[Path], list[Path]]:

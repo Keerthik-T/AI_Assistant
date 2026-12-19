@@ -5,7 +5,7 @@ import time
 import chromadb
 
 from config_loader import get_config
-from paths import memory_db_dir, migrate_memory_db_if_needed
+from core.user_context import UserContext, migrate_legacy_user_data
 from providers.embeddings import (
     EmbeddingModelMismatchError,
     build_embedding_function,
@@ -24,15 +24,17 @@ class MemoryManager:
         cfg: dict | None = None,
         user_id: str = "default",
         embedding_provider=None,
+        allow_mismatch: bool = False,
     ):
         active_cfg = cfg or get_config()
         if db_path is None:
-            migrate_memory_db_if_needed()
-            db_path = str(memory_db_dir(active_cfg))
+            migrate_legacy_user_data()
+            db_path = str(UserContext(user_id=user_id).memory_dir)
         elif not os.path.isabs(db_path):
             db_path = os.path.abspath(db_path)
         os.makedirs(db_path, exist_ok=True)
         self.db_path = db_path
+        self._allow_mismatch = bool(allow_mismatch)
         safe_uid = "".join(c if c.isalnum() or c in ("_", "-") else "_" for c in (user_id or "default"))
         self.user_id = safe_uid
         self.embedding_model_id, self._embedding_fn = build_embedding_function(
@@ -52,10 +54,54 @@ class MemoryManager:
                 f"user_{safe_uid}_memory",
                 {"embedding_model_id": self.embedding_model_id, "user_id": safe_uid},
             )
+            self._migrate_legacy_collection("furina_long_term_memory", self.kb_collection)
+            self._migrate_legacy_collection("furina_user_memory", self.user_collection)
         except EmbeddingModelMismatchError:
             raise
         except Exception as e:
             print(f"[MemoryManager] ChromaDB unavailable: {e}")
+
+    @classmethod
+    def open_for_reembed(
+        cls,
+        db_path: str | None = None,
+        cfg: dict | None = None,
+        user_id: str = "default",
+        embedding_provider=None,
+    ) -> "MemoryManager":
+        """Open MemoryManager bypassing embedding_model_id mismatch checks for re-embedding."""
+        return cls(
+            db_path=db_path,
+            cfg=cfg,
+            user_id=user_id,
+            embedding_provider=embedding_provider,
+            allow_mismatch=True,
+        )
+
+    def _migrate_legacy_collection(self, legacy_name: str, target_col) -> None:
+        if not self.client or target_col is None:
+            return
+        meta = dict(getattr(target_col, "metadata", None) or {})
+        if "migrated_from" in meta or target_col.count() > 0:
+            return
+        existing_names = {
+            getattr(c, "name", str(c)) for c in (self.client.list_collections() or [])
+        }
+        if legacy_name not in existing_names:
+            return
+        legacy_col = self.client.get_collection(name=legacy_name)
+        data = legacy_col.get() or {}
+        ids = data.get("ids") or []
+        docs = data.get("documents") or []
+        metas = data.get("metadatas") or []
+        if ids and docs:
+            clean_metas = []
+            for idx in range(len(ids)):
+                m = dict(metas[idx]) if idx < len(metas) and isinstance(metas[idx], dict) else {}
+                clean_metas.append(m or {"source": "user_stated"})
+            target_col.upsert(ids=ids, documents=docs, metadatas=clean_metas)
+        meta["migrated_from"] = legacy_name
+        target_col.modify(metadata=meta)
 
     def _open_collection(self, name: str, metadata: dict):
         col = self.client.get_or_create_collection(
@@ -66,7 +112,8 @@ class MemoryManager:
         existing_meta = getattr(col, "metadata", None) or {}
         stored_id = existing_meta.get("embedding_model_id")
         if (
-            stored_id
+            not self._allow_mismatch
+            and stored_id
             and stored_id != self.embedding_model_id
             and col.count() > 0
         ):
@@ -77,37 +124,68 @@ class MemoryManager:
         return col
 
     def re_embed(self, cfg: dict | None = None, embedding_provider=None) -> int:
-        """Re-embed all documents in user and kb collections using the new embedding model."""
+        """Crash-safely re-embed all documents in user and kb collections using <name>__new swap."""
         if not self.client:
             return 0
         new_model_id, new_ef = build_embedding_function(
             cfg or get_config(), provider=embedding_provider
         )
-        self.embedding_model_id = new_model_id
-        self._embedding_fn = new_ef
         total = 0
         for kind, col_name in (
             ("kb", f"user_{self.user_id}_kb"),
             ("user", f"user_{self.user_id}_memory"),
         ):
             old_col = self.client.get_or_create_collection(name=col_name)
+            old_meta = dict(getattr(old_col, "metadata", None) or {})
             data = old_col.get() or {}
             ids = data.get("ids") or []
             docs = data.get("documents") or []
             metas = data.get("metadatas") or []
-            self.client.delete_collection(name=col_name)
+
+            new_name = f"{col_name}__new"
+            old_backup = f"{col_name}__old"
+            for tmp_name in (new_name, old_backup):
+                try:
+                    self.client.delete_collection(name=tmp_name)
+                except Exception:
+                    pass
+
+            new_meta = {**old_meta, "embedding_model_id": new_model_id, "user_id": self.user_id}
             new_col = self.client.get_or_create_collection(
-                name=col_name,
-                metadata={"embedding_model_id": new_model_id, "user_id": self.user_id},
+                name=new_name,
+                metadata=new_meta,
                 embedding_function=new_ef,
             )
-            if ids and docs:
-                new_col.upsert(ids=ids, documents=docs, metadatas=metas)
-                total += len(ids)
+            try:
+                if ids and docs:
+                    new_col.upsert(ids=ids, documents=docs, metadatas=metas)
+                got_ids = (new_col.get() or {}).get("ids") or []
+                if new_col.count() != len(ids) or set(got_ids) != set(ids):
+                    raise RuntimeError(
+                        f"Re-embed verification failed for '{col_name}': "
+                        f"expected {len(ids)} docs, got {new_col.count()}"
+                    )
+                old_col.modify(name=old_backup)
+                new_col.modify(name=col_name)
+                try:
+                    self.client.delete_collection(name=old_backup)
+                except Exception:
+                    pass
+            except Exception:
+                try:
+                    self.client.delete_collection(name=new_name)
+                except Exception:
+                    pass
+                raise
+
+            total += len(ids)
             if kind == "kb":
                 self.kb_collection = new_col
             else:
                 self.user_collection = new_col
+
+        self.embedding_model_id = new_model_id
+        self._embedding_fn = new_ef
         return total
 
     @staticmethod

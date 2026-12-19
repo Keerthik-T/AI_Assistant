@@ -38,7 +38,12 @@ class TTSEngine:
 
     def load_model(self):
         if self.kokoro is None:
-            from kokoro_onnx import Kokoro
+            try:
+                from kokoro_onnx import Kokoro
+            except ImportError as exc:
+                raise TTSUnavailable(
+                    "kokoro_onnx is not installed. Install optional voice dependencies via: pip install -r requirements-voice.txt"
+                ) from exc
 
             print(
                 f"Initializing Kokoro TTS Engine with model={self.model_path} voices={self.voices_path}..."

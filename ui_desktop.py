@@ -6,8 +6,6 @@ import time
 # Import ML/Torch modules FIRST to avoid DLL load order conflicts with PyQt5 on Windows
 from config_loader import get_config
 from confirmation import ConfirmationBroker
-from orchestrator import FurinaOrchestrator
-from services import play_activation_sound, proactive_daemon_loop
 from stt_engine import STTEngine
 from supervisor import Supervisor
 
@@ -64,9 +62,9 @@ class FurinaWorker(QThread):
         self.audio_reactive = bool(
             self.cfg.get("ui", {}).get("audio_reactive_orb", True)
         )
-        self.orchestrator = None
         self.api_client = None
         self._owned_server = None
+        self.is_sleeping = False
         try:
             import speech_recognition as sr
         except ImportError as exc:
@@ -105,8 +103,6 @@ class FurinaWorker(QThread):
         self._confirm_broker.close()
         if self._owned_server is not None:
             self._owned_server.stop()
-        elif self.orchestrator is not None:
-            self.orchestrator.shutdown()
         self.supervisor.shutdown(timeout=5.0)
 
     def submit_text_query(self, prompt: str):
@@ -117,15 +113,11 @@ class FurinaWorker(QThread):
         self._listen_now_requested = True
 
     def interrupt_speech(self):
-        if self.orchestrator:
-            self.orchestrator.stop_speaking()
+        pass
 
     def toggle_sleep(self):
-        if self.orchestrator:
-            self.orchestrator.is_sleeping = not self.orchestrator.is_sleeping
-            self.state_changed.emit(
-                "sleeping" if self.orchestrator.is_sleeping else "idle"
-            )
+        self.is_sleeping = not self.is_sleeping
+        self.state_changed.emit("sleeping" if self.is_sleeping else "idle")
 
     def _run_prompt(self, prompt: str):
         self.state_changed.emit("thinking")
@@ -135,27 +127,8 @@ class FurinaWorker(QThread):
                 prompt,
                 on_confirm=self.request_confirmation_from_gui,
             )
-            self.audio_level_changed.emit(0.0)
-            self.state_changed.emit("idle")
-            return
-
-        def on_speak():
-            self.state_changed.emit("speaking")
-
-        audio_cb = (
-            (lambda lvl: self.audio_level_changed.emit(lvl))
-            if self.audio_reactive
-            else None
-        )
-
-        res = self.orchestrator.route_and_execute(
-            prompt, on_speak_callback=on_speak, on_audio_level=audio_cb
-        )
-        voice_status = res.get("voice_status", "")
-        if voice_status and voice_status != "ok":
-            self.status_message_changed.emit(voice_status)
         self.audio_level_changed.emit(0.0)
-        self.state_changed.emit("sleeping" if self.orchestrator.is_sleeping else "idle")
+        self.state_changed.emit("sleeping" if self.is_sleeping else "idle")
 
     def run(self):
         from clients.api_client import connect_or_start_daemon
@@ -169,34 +142,18 @@ class FurinaWorker(QThread):
             self.stt = None
             self.status_message_changed.emit(f"microphone unavailable: {e}")
 
-        def on_reminder_due(msg: str):
-            self.state_changed.emit("speaking")
-            self.orchestrator.announce_reminder(
-                msg,
-                on_speak_callback=lambda: self.state_changed.emit("speaking"),
-                on_audio_level=lambda lvl: self.audio_level_changed.emit(lvl),
-            )
-            self.audio_level_changed.emit(0.0)
-            self.state_changed.emit("sleeping" if self.orchestrator.is_sleeping else "idle")
+        def on_daemon_event(ev_type: str, data: dict):
+            if ev_type == "reminder_due":
+                self.state_changed.emit("speaking")
+                self.status_message_changed.emit(f"Reminder: {data.get('message', '')}")
+                self.audio_level_changed.emit(0.0)
+                self.state_changed.emit("sleeping" if self.is_sleeping else "idle")
 
-        self.orchestrator.reminders.start_scheduler(
-            on_reminder_due, stop_event=self.supervisor.stop_event
-        )
-        self.supervisor.register("orchestrator", stop_fn=self.orchestrator.shutdown)
-        self.supervisor.register(
-            "reminders", stop_fn=self.orchestrator.reminders.stop_scheduler
-        )
         self.supervisor.start_background(
-            "knowledge-indexer",
-            lambda: self.orchestrator.reindex_knowledge(),
+            "daemon-events",
+            self.api_client.stream_events,
+            args=(on_daemon_event, self.supervisor.stop_event),
         )
-
-        if self.cfg["assistant"].get("enable_proactive_daemon", True):
-            self.supervisor.start_background(
-                "proactive-daemon",
-                proactive_daemon_loop,
-                args=(self.orchestrator, self.cfg, self.supervisor.stop_event),
-            )
 
         mic_ready = False
         try:
@@ -233,13 +190,10 @@ class FurinaWorker(QThread):
                     continue
 
                 self.state_changed.emit("listening")
-                play_activation_sound()
 
                 prompt = self.stt.listen_and_transcribe(self.r, self.mic).strip()
                 if not prompt:
-                    self.state_changed.emit(
-                        "sleeping" if self.orchestrator.is_sleeping else "idle"
-                    )
+                    self.state_changed.emit("sleeping" if self.is_sleeping else "idle")
                     continue
 
                 self._run_prompt(prompt)
@@ -456,10 +410,11 @@ class FurinaDesktopApp(QMainWindow):
         model_menu = menu.addMenu("Model")
         model_actions = {}
         refresh_models_action = None
-        if self.worker.orchestrator is not None:
+        if self.worker.api_client is not None:
             try:
-                installed_models = self.worker.orchestrator.llm.list_models()
-                current_model = self.worker.orchestrator.llm.current_model
+                m_info = self.worker.api_client.models()
+                installed_models = m_info.get("installed", [])
+                current_model = m_info.get("current", "")
                 for m_name in installed_models:
                     act = model_menu.addAction(m_name)
                     act.setCheckable(True)
@@ -472,12 +427,11 @@ class FurinaDesktopApp(QMainWindow):
             refresh_models_action = model_menu.addAction("Refresh")
         persona_menu = menu.addMenu("Persona")
         persona_actions = {}
-        if self.worker.orchestrator is not None:
+        if self.worker.api_client is not None:
             try:
-                available_personas = (
-                    self.worker.orchestrator.persona_manager.list_personas()
-                )
-                current_persona = self.worker.orchestrator.persona.id
+                p_info = self.worker.api_client.personas()
+                available_personas = p_info.get("available", [])
+                current_persona = p_info.get("active", "")
                 for p_id in available_personas:
                     act = persona_menu.addAction(p_id)
                     act.setCheckable(True)
@@ -487,7 +441,6 @@ class FurinaDesktopApp(QMainWindow):
                 err_act = persona_menu.addAction(f"Unavailable: {e}")
                 err_act.setEnabled(False)
         menu.addSeparator()
-        clear_history_action = menu.addAction("Clear History")
         export_history_action = menu.addAction("Export History...")
         menu.addSeparator()
         exit_action = menu.addAction("Exit FurinaOS")
@@ -501,24 +454,22 @@ class FurinaDesktopApp(QMainWindow):
             self.worker.interrupt_speech()
         elif chosen == sleep_action:
             self.worker.toggle_sleep()
-        elif chosen in model_actions and self.worker.orchestrator is not None:
+        elif chosen in model_actions and self.worker.api_client is not None:
             try:
-                self.worker.orchestrator.llm.set_model(model_actions[chosen])
+                self.worker.api_client.set_model(model_actions[chosen])
             except Exception as e:
                 QMessageBox.warning(self, "Model Switch Failed", str(e))
-        elif chosen in persona_actions and self.worker.orchestrator is not None:
+        elif chosen in persona_actions and self.worker.api_client is not None:
             try:
-                self.worker.orchestrator.set_persona(persona_actions[chosen])
+                self.worker.api_client.set_persona(persona_actions[chosen])
             except Exception as e:
                 QMessageBox.warning(self, "Persona Switch Failed", str(e))
-        elif chosen == clear_history_action and self.worker.orchestrator is not None:
-            self.worker.orchestrator.clear_conversation_history()
-        elif chosen == export_history_action and self.worker.orchestrator is not None:
-            from paths import data_dir
-
-            out = data_dir() / "conversation_export.json"
-            self.worker.orchestrator.conversation_store.export_json(out)
-            QMessageBox.information(self, "History Exported", f"Saved to {out}")
+        elif chosen == export_history_action and self.worker.api_client is not None:
+            try:
+                out = self.worker.api_client.export_history()
+                QMessageBox.information(self, "History Exported", f"Saved to {out}")
+            except Exception as e:
+                QMessageBox.warning(self, "Export Failed", str(e))
         elif refresh_models_action is not None and chosen == refresh_models_action:
             pass
         elif chosen == exit_action:

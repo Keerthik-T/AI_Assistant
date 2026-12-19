@@ -80,6 +80,18 @@ def build_embedding_function(
     emb_provider = str(emb_cfg.get("provider", "local_hash")).strip().lower()
     emb_model = str(emb_cfg.get("model", "local-hash-384")).strip() or "local-hash-384"
 
+    if emb_provider == "auto":
+        net_mode = str(((cfg or {}).get("network") or {}).get("mode", "auto")).strip().lower()
+        can_use_provider = (
+            provider is not None
+            and (not hasattr(provider, "is_available") or provider.is_available())
+            and (not hasattr(provider, "supports_embeddings") or provider.supports_embeddings())
+            and not (net_mode == "offline" and not getattr(provider, "is_local", True))
+        )
+        if can_use_provider:
+            return f"auto:{emb_model}", ProviderEmbeddingFunction(provider, emb_model)
+        return "local-hash-384", LocalHashEmbeddingFunction(model_id="local-hash-384")
+
     if emb_provider != "local_hash" and provider is not None:
         return f"{emb_provider}:{emb_model}", ProviderEmbeddingFunction(provider, emb_model)
 

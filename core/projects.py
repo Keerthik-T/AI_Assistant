@@ -83,24 +83,58 @@ class ProjectRegistry:
         return [ProjectSpec(**v) for v in self._load().values()]
 
 
-def _load_gitignore_patterns(project_root: Path) -> list[str]:
+SECRET_DENYLIST_PATTERNS = (
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "id_rsa",
+    "id_rsa*",
+    "*.p12",
+    "credentials*",
+    "*credentials*.json",
+)
+
+
+def _load_gitignore_spec(project_root: Path):
     gi = project_root / ".gitignore"
     if not gi.exists():
-        return []
-    patterns = []
-    for line in gi.read_text(encoding="utf-8", errors="replace").splitlines():
-        s = line.strip()
-        if s and not s.startswith("#"):
-            patterns.append(s.rstrip("/"))
-    return patterns
+        return None
+    lines = gi.read_text(encoding="utf-8", errors="replace").splitlines()
+    try:
+        import pathspec  # type: ignore
+
+        return pathspec.PathSpec.from_lines("gitignore", lines)
+    except ImportError:
+        patterns = []
+        for line in lines:
+            s = line.strip()
+            if s and not s.startswith("#"):
+                patterns.append(s.rstrip("/"))
+        return patterns
 
 
-def _is_ignored(rel_path: Path, patterns: list[str]) -> bool:
+def _is_secret_file(rel_path: Path) -> bool:
+    name = rel_path.name.lower()
+    rel_posix = rel_path.as_posix().lower()
+    for pat in SECRET_DENYLIST_PATTERNS:
+        if fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(rel_posix, pat):
+            return True
+    return False
+
+
+def _is_ignored(rel_path: Path, spec_or_patterns: Any) -> bool:
+    if _is_secret_file(rel_path):
+        return True
     parts = rel_path.parts
     if any(part in DEFAULT_IGNORED_DIRS for part in parts):
         return True
     rel_posix = rel_path.as_posix()
-    for pat in patterns:
+    if spec_or_patterns is None:
+        return False
+    if hasattr(spec_or_patterns, "match_file"):
+        return bool(spec_or_patterns.match_file(rel_posix))
+    for pat in spec_or_patterns:
         if fnmatch.fnmatch(rel_posix, pat) or any(fnmatch.fnmatch(p, pat) for p in parts):
             return True
     return False
@@ -167,7 +201,7 @@ class CodeIndexer:
         )
 
     def sync(self) -> dict[str, int]:
-        patterns = _load_gitignore_patterns(self.root)
+        patterns = _load_gitignore_spec(self.root)
         files_indexed = 0
         chunks_indexed = 0
         for path in sorted(self.root.rglob("*")):

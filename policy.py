@@ -1,6 +1,9 @@
 """Outside-the-LLM permission policy for tool execution."""
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import os
+import shlex
+import shutil
 import sys
 from typing import Any, Callable, Iterable, Optional
 
@@ -8,6 +11,49 @@ from tool_registry import ToolSpec, coerce_arg
 
 VALID_ORIGINS = frozenset({"user", "reminder", "proactive", "system", "job"})
 _CONTENT_PREVIEW_LIMIT = 400
+
+SHELLS_AND_INTERPRETERS = frozenset(
+    {
+        "bash",
+        "sh",
+        "zsh",
+        "fish",
+        "cmd",
+        "powershell",
+        "pwsh",
+        "python",
+        "python3",
+        "perl",
+        "ruby",
+        "node",
+        "env",
+    }
+)
+
+
+def resolve_executable(cmd_string: str) -> tuple[str, str, bool]:
+    """Resolve first token via shutil.which, normalize basename, and flag shells/interpreters."""
+    raw = (cmd_string or "").strip()
+    if not raw:
+        return "", "", False
+    try:
+        tokens = shlex.split(raw, posix=(os.name != "nt"))
+    except ValueError:
+        tokens = raw.split()
+    if not tokens:
+        return "", "", False
+    first = tokens[0].strip("\"'")
+    resolved = shutil.which(first) or first
+    # Handle both Windows and POSIX separators regardless of host OS
+    if "\\" in resolved or (len(resolved) >= 2 and resolved[1] == ":"):
+        base = PureWindowsPath(resolved).name
+    else:
+        base = PurePosixPath(resolved).name
+    norm = base.casefold()
+    if norm.endswith(".exe"):
+        norm = norm[:-4]
+    is_shell = norm in SHELLS_AND_INTERPRETERS or norm.startswith("python3")
+    return resolved, norm, is_shell
 
 
 def _truncate_preview(text: Any, limit: int = _CONTENT_PREVIEW_LIMIT) -> str:
@@ -124,6 +170,11 @@ class PermissionPolicy:
             return "DENY"
 
         if origin == "job":
+            if spec.name == "execute":
+                cmd_str = coerce_arg(args, "command", 0, "")
+                _, _, is_shell = resolve_executable(cmd_str)
+                if is_shell:
+                    return "DENY"
             return "ALLOW" if self._job_has_grant(spec, args, grants) else "DENY"
 
         if origin != "user":
@@ -133,6 +184,11 @@ class PermissionPolicy:
 
         # Tainted-turn rules (after external/untrusted content was observed in this turn).
         if tainted:
+            if spec.name == "execute":
+                cmd_str = coerce_arg(args, "command", 0, "")
+                _, _, is_shell = resolve_executable(cmd_str)
+                if is_shell or spec.tainted_deny:
+                    return "DENY"
             if spec.tainted_deny:
                 return "DENY"
             if spec.tainted_behavior == "deny_unless_user_stated":
@@ -172,9 +228,11 @@ class PermissionPolicy:
             title = "Confirm Delete"
             msg = f"Allow moving to trash:\n{path}"
         elif spec.name == "execute":
-            cmd = _truncate_preview(coerce_arg(args, "command", 0, ""))
+            raw_cmd = coerce_arg(args, "command", 0, "")
+            resolved_exe, _, _ = resolve_executable(raw_cmd)
+            cmd = _truncate_preview(raw_cmd)
             title = "Confirm Command Execution"
-            msg = f"Allow executing command:\n{cmd}"
+            msg = f"Allow executing command:\n{cmd}\nResolved executable: {resolved_exe}"
         elif spec.name == "system_power":
             action = coerce_arg(args, "action", 0, "")
             title = "Confirm System Power Action"

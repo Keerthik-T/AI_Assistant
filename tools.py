@@ -8,9 +8,8 @@ import webbrowser
 from urllib.parse import parse_qs, urlparse
 
 import psutil
-import requests
-from youtube_transcript_api import YouTubeTranscriptApi
 
+from core.egress import EgressBlockedError
 from tool_registry import ToolRegistry, ToolSpec, coerce_arg
 
 
@@ -99,24 +98,25 @@ class AgentTools:
                         }
                     )
                 print("SearXNG search succeeded.")
+        except EgressBlockedError:
+            raise
         except Exception:
             print("SearXNG offline. Rerouting search through DuckDuckGo fallback...")
 
         # 2. Fallback to keyless DDG HTML scraper via duckduckgo_search library
         if not results:
             try:
-                from ddgs import DDGS
-
-                with DDGS() as ddgs:
-                    ddg_results = list(ddgs.text(query, max_results=max_results))
-                    for item in ddg_results:
-                        results.append(
-                            {
-                                "title": item.get("title", ""),
-                                "href": item.get("href", ""),
-                                "body": item.get("body", ""),
-                            }
-                        )
+                ddg_results = self.egress_gate.ddgs_text(query, max_results=max_results)
+                for item in ddg_results:
+                    results.append(
+                        {
+                            "title": item.get("title", ""),
+                            "href": item.get("href", ""),
+                            "body": item.get("body", ""),
+                        }
+                    )
+            except EgressBlockedError:
+                raise
             except Exception as e:
                 print(f"DuckDuckGo fallback also failed: {e}")
 
@@ -401,11 +401,13 @@ class AgentTools:
             else:
                 return "Invalid YouTube URL format."
 
-            transcript = YouTubeTranscriptApi().fetch(video_id)
+            transcript = self.egress_gate.youtube_transcript(video_id)
             text = " ".join([snippet.text for snippet in transcript.snippets])
             if len(text) > 4000:
                 text = text[:4000] + "... [TRUNCATED]"
             return f"YouTube Transcript: {text}"
+        except EgressBlockedError:
+            raise
         except Exception as e:
             return f"Failed to extract YouTube transcript: {e}"
 

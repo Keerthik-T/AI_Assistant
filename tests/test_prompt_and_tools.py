@@ -11,49 +11,36 @@ from tests.fake_ollama import start_fake_ollama_server
 
 
 def _make_test_orchestrator(fake_llm, fake_tools=None):
-    from orchestrator import FurinaOrchestrator
+    import tempfile
+    from pathlib import Path
+    from core.runtime import CoreRuntime
     from policy import PermissionPolicy
     from tool_registry import ToolRegistry, ToolSpec, coerce_arg
 
-    orch = FurinaOrchestrator.__new__(FurinaOrchestrator)
-    orch.cfg = {}
-    orch.pipeline_lock = threading.Lock()
-    orch.guardrails = SecurityGuardrails()
-    orch.llm = fake_llm
+    tmp_dir = Path(tempfile.mkdtemp(prefix="furina_test_"))
+    rt = CoreRuntime(data_root=tmp_dir)
+    rt.max_agent_steps = 4
+    sess = rt.get_session("default")
+    if not hasattr(fake_llm, "current_model"):
+        fake_llm.current_model = "fake"
+    sess.llm = fake_llm
+    sess.memory = type(
+        "M",
+        (),
+        {
+            "format_context_for_prompt": lambda s, q: "User likes tea.",
+            "recall": lambda s, q, n_results=3: [],
+        },
+    )()
+    if fake_tools is not None:
+        sess.tools = fake_tools
+    else:
+        sess.tools.get_weather = lambda loc: f"Rainy in {loc}"
+    sess.chat_history.clear()
+    sess.chat_history.append(("Hi", "Hello!"))
+    sess.policy = PermissionPolicy(confirm_callback=lambda t, m: False)
 
-    class FakeMemory:
-        def format_context_for_prompt(self, q):
-            return "User likes tea."
-
-        def recall(self, q, n_results=3):
-            return []
-
-    class FakeReminders:
-        def start(self):
-            pass
-
-    class DefaultFakeTools:
-        def set_confirm_callback(self, cb):
-            pass
-
-        def get_weather(self, loc):
-            return f"Rainy in {loc}"
-
-    orch.memory = FakeMemory()
-    orch.reminders = FakeReminders()
-    orch.tools = fake_tools or DefaultFakeTools()
-    orch.tts = None
-    orch.tts_model_ready = False
-    orch.tts_speed = 1.0
-    orch.tts_voice = "af_bella"
-    orch.audio_output_path = "static/response.wav"
-    orch.is_sleeping = False
-    orch.max_agent_steps = 4
-    orch.chat_history = [("Hi", "Hello!")]
-    orch.default_location = "Fontaine"
-    orch.policy = PermissionPolicy(confirm_callback=lambda t, m: False)
-
-    reg = ToolRegistry(policy=orch.policy)
+    reg = ToolRegistry(policy=sess.policy)
     reg.register(
         ToolSpec(
             name="weather",
@@ -62,12 +49,21 @@ def _make_test_orchestrator(fake_llm, fake_tools=None):
             risk="SAFE",
             handler=lambda args: (
                 "weather",
-                orch.tools.get_weather(coerce_arg(args, "location")),
+                sess.tools.get_weather(coerce_arg(args, "location")),
             ),
         )
     )
-    orch.tool_registry = reg
-    return orch
+    sess.tool_registry = reg
+
+    class _CompatWrapper:
+        def route_and_execute(self, prompt: str, origin: str = "user"):
+            return rt.run_turn(prompt, user_id="default", origin=origin)
+
+        @property
+        def guardrails(self):
+            return sess.guardrails
+
+    return _CompatWrapper()
 
 
 def test_identical_system_prompt_history_order_and_tool_loop():

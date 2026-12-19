@@ -70,12 +70,14 @@ def test_wrap_tool_result_neutralizes_delimiters():
 
 
 def test_scripted_llm_execute_denied_for_proactive_and_asked_for_user(tmp_path):
-    from orchestrator import FurinaOrchestrator
+    from core.runtime import CoreRuntime
 
     executed = []
     asked_prompts = []
 
     class ScriptedLLM:
+        current_model = "fake"
+
         def resolve_tool_mode(self):
             return "json"
 
@@ -87,33 +89,16 @@ def test_scripted_llm_execute_denied_for_proactive_and_asked_for_user(tmp_path):
                 model="fake",
             )
 
-    orch = FurinaOrchestrator.__new__(FurinaOrchestrator)
-    orch.cfg = {}
-    orch.pipeline_lock = threading.Lock()
-    orch.guardrails = SecurityGuardrails()
-    orch.llm = ScriptedLLM()
-    orch.memory = type(
-        "M", (), {"format_context_for_prompt": lambda s, q: "", "recall": lambda s, q, n_results=3: []}
-    )()
-    orch.reminders = type("R", (), {"start": lambda s: None})()
-    orch.tools = type("T", (), {"set_confirm_callback": lambda s, cb: None})()
-    orch.tts = None
-    orch.tts_model_ready = False
-    orch.tts_speed = 1.0
-    orch.tts_voice = "af_bella"
-    orch.audio_output_path = "static/response.wav"
-    orch.is_sleeping = False
-    orch.max_agent_steps = 3
-    orch.chat_history = []
-    orch.default_location = "UTC"
-    orch.conversation_store = ConversationStore(db_path=tmp_path / "orch.db")
-
     def confirm(title, msg):
         asked_prompts.append((title, msg))
         return False
 
-    orch.policy = PermissionPolicy(confirm_callback=confirm)
-    reg = ToolRegistry(policy=orch.policy)
+    rt = CoreRuntime(confirm_callback=confirm, data_root=tmp_path)
+    rt.max_agent_steps = 3
+    sess = rt.get_session("default")
+    sess.llm = ScriptedLLM()
+
+    reg = ToolRegistry(policy=sess.policy)
     reg.register(
         ToolSpec(
             name="execute",
@@ -124,19 +109,19 @@ def test_scripted_llm_execute_denied_for_proactive_and_asked_for_user(tmp_path):
             ),
         )
     )
-    orch.tool_registry = reg
+    sess.tool_registry = reg
 
     # Proactive origin -> DENY without even asking
-    orch.route_and_execute("Check system", origin="proactive")
+    rt.run_turn("Check system", user_id="default", origin="proactive")
     assert executed == []
     assert asked_prompts == []
 
     # User origin -> ASK showing real args
-    orch.route_and_execute("Run echo", origin="user")
+    rt.run_turn("Run echo", user_id="default", origin="user")
     assert executed == []
     assert len(asked_prompts) == 1
     assert "echo secret_arg" in asked_prompts[0][1]
-    orch.conversation_store.close()
+    rt.shutdown()
 
 
 def test_memory_duplicate_facts_and_provenance(tmp_path):

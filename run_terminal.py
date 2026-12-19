@@ -82,14 +82,28 @@ def main():
         print(f"{Colors.FAIL}Failed to connect/start FurinaOS daemon: {e}{Colors.ENDC}")
         sys.exit(1)
 
-    def _terminal_confirm(title: str, message: str) -> bool:
-        print(f"\n{Colors.WARNING}[CONFIRMATION REQUIRED] {title}{Colors.ENDC}")
-        print(message)
+    def _play_chime() -> None:
         try:
-            ans = input("Allow? [y/N]: ").strip().lower()
-        except EOFError:
-            ans = "n"
-        return ans in ("y", "yes")
+            duration = 0.2
+            t = np.linspace(0, duration, int(16000 * duration), False)
+            envelope = np.sin(np.linspace(0, np.pi, len(t)))
+            wave = np.sin(1000 * t * 2 * np.pi) * 0.2 * envelope
+            sd.play(wave, 16000)
+            sd.wait()
+        except Exception:
+            pass
+
+    stop_events = threading.Event()
+
+    def _on_daemon_event(ev: str, data: dict) -> None:
+        if ev == "reminder_due":
+            print(f"\n{Colors.PURPLE}[REMINDER] {data.get('message', '')}{Colors.ENDC}\n")
+
+    threading.Thread(
+        target=api_client.stream_events,
+        args=(_on_daemon_event, stop_events),
+        daemon=True,
+    ).start()
 
     # Instantiate single STT Engine for both wake-word and command listening
     print(f"{Colors.BLUE}Initializing Wake-Word & STT Engines...{Colors.ENDC}")
@@ -127,6 +141,15 @@ def main():
                 f"{Colors.WARNING}Calibration failed: {e}. Using default settings.{Colors.ENDC}\n"
             )
 
+    def _terminal_confirm(title: str, message: str) -> bool:
+        print(f"\n{Colors.WARNING}[CONFIRMATION REQUIRED] {title}{Colors.ENDC}")
+        print(message)
+        try:
+            ans = input("Allow? [y/N]: ").strip().lower()
+        except EOFError:
+            ans = "n"
+        return ans in ("y", "yes")
+
     if cfg["assistant"].get("enable_morning_briefing", True):
         from datetime import datetime
 
@@ -143,7 +166,9 @@ def main():
             f"and suggest 3 new tech topics I should learn today based on the news."
         )
         try:
-            result = orchestrator.route_and_execute(briefing_prompt)
+            result = api_client.chat(briefing_prompt, on_confirm=_terminal_confirm)
+            if result.get("text"):
+                print(f"\n{Colors.CYAN}{result['text']}{Colors.ENDC}\n")
             print_guardrail_logs(result.get("logs", []))
         except Exception as e:
             print(
@@ -160,16 +185,6 @@ def main():
             f"{Colors.GREEN}FurinaOS Daemon active in TEXT mode. Type your commands below.{Colors.ENDC}\n"
         )
 
-    if cfg["assistant"].get("enable_proactive_daemon", True):
-        supervisor.start_background(
-            "proactive-daemon",
-            proactive_daemon_loop,
-            args=(orchestrator, cfg, supervisor.stop_event),
-        )
-        print(
-            f"{Colors.PURPLE}Proactive Background Thread started successfully.{Colors.ENDC}\n"
-        )
-
     while True:
         try:
             if mic_available:
@@ -177,7 +192,7 @@ def main():
                 if not stt.listen_for_wake_word(r, mic):
                     continue
 
-                play_activation_sound()
+                _play_chime()
                 print(
                     f"{Colors.GREEN}{Colors.BOLD}*Speak now! Lady Furina is listening...*{Colors.ENDC}"
                 )
@@ -199,18 +214,11 @@ def main():
                 if not prompt:
                     continue
 
-            if prompt.strip() == "/reindex":
-                try:
-                    stats = orchestrator.reindex_knowledge()
-                    print(f"{Colors.GREEN}Knowledge base reindexed: {stats}{Colors.ENDC}")
-                except Exception as e:
-                    print(f"{Colors.FAIL}Reindex failed: {e}{Colors.ENDC}")
-                continue
-
             if prompt.lower() in ["exit", "quit", "bye"]:
                 print(
                     f'\n{Colors.CYAN}Farewell! Until next time!{Colors.ENDC}'
                 )
+                stop_events.set()
                 if owned_server is not None:
                     owned_server.stop()
                 break
@@ -224,6 +232,7 @@ def main():
             print(
                 f"\n\n{Colors.WARNING}KeyboardInterrupt detected. Shutting down cleanly...{Colors.ENDC}\n"
             )
+            stop_events.set()
             if owned_server is not None:
                 owned_server.stop()
             break

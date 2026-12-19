@@ -1,7 +1,7 @@
 import os
 import sys
-import urllib.request
 
+from core.egress import EgressGate
 from paths import models_dir, resolve_model_file
 
 MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
@@ -18,19 +18,18 @@ def download_file(url, filename):
 
     print(f"Downloading {filename} from {url}...")
 
-    def progress_callback(block_num, block_size, total_size):
-        read_so_far = block_num * block_size
+    def progress_callback(downloaded, total_size):
         if total_size > 0:
-            percent = (read_so_far * 100) / total_size
+            percent = (downloaded * 100) / total_size
             sys.stdout.write(
-                f"\rProgress: {percent:.1f}% ({read_so_far / 1024 / 1024:.2f} MB / {total_size / 1024 / 1024:.2f} MB)"
+                f"\rProgress: {percent:.1f}% ({downloaded / 1024 / 1024:.2f} MB / {total_size / 1024 / 1024:.2f} MB)"
             )
         else:
-            sys.stdout.write(f"\rProgress: {read_so_far / 1024 / 1024:.2f} MB")
+            sys.stdout.write(f"\rProgress: {downloaded / 1024 / 1024:.2f} MB")
         sys.stdout.flush()
 
     try:
-        urllib.request.urlretrieve(url, filename, reporthook=progress_callback)
+        EgressGate().download_file(url, filename, chunk_callback=progress_callback)
         print(f"\nSuccessfully downloaded {filename}!")
     except Exception as e:
         print(f"\nError downloading {filename}: {e}")

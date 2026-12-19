@@ -131,3 +131,39 @@ class VoiceClient:
     def stop(self) -> None:
         if self.tts:
             self.tts.stop()
+
+
+class SentenceStreamer:
+    """Buffers incremental token chunks and invokes speak() as soon as a sentence completes."""
+
+    _SENTENCE_END = re.compile(r"([.!?]+(?:\s+|$))")
+
+    def __init__(self, voice_client: VoiceClient, persona: PersonaPack) -> None:
+        self.voice_client = voice_client
+        self.persona = persona
+        self._buf = ""
+
+    def feed(self, chunk: str) -> list[str]:
+        if not chunk:
+            return []
+        self._buf += chunk
+        spoken: list[str] = []
+        while True:
+            m = self._SENTENCE_END.search(self._buf)
+            if not m:
+                break
+            end_idx = m.end()
+            sentence = self._buf[:end_idx].strip()
+            self._buf = self._buf[end_idx:]
+            if sentence:
+                spoken.append(sentence)
+                self.voice_client.speak(sentence, self.persona)
+        return spoken
+
+    def flush(self) -> Optional[str]:
+        rem = self._buf.strip()
+        self._buf = ""
+        if rem:
+            self.voice_client.speak(rem, self.persona)
+            return rem
+        return None

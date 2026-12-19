@@ -6,14 +6,14 @@ from pathlib import Path
 import threading
 from typing import Any, Optional
 
-from paths import settings_path
+from core.user_context import UserContext
 
 
 class SettingsStore:
     """Persists user-selected runtime settings (model, persona, etc.) separately from config.yaml."""
 
     def __init__(self, path: Optional[Path] = None) -> None:
-        self._path = Path(path) if path is not None else settings_path()
+        self._path = Path(path) if path is not None else UserContext("default").settings_path
         self._lock = threading.Lock()
 
     @property

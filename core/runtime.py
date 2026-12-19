@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 from config_loader import get_config
 from confirmation import ConfirmationBroker
 from conversation_store import ConversationStore
+from core.jobs import JobRunner, JobService, JobStore
 from core.user_context import UserContext, migrate_legacy_user_data, normalize_user_id
 from guardrails import SecurityGuardrails
 from knowledge_indexer import KnowledgeIndexer
@@ -84,14 +85,26 @@ class CoreRuntime:
         # Migrate legacy single-user data_dir -> users/default non-destructively on startup.
         migrate_legacy_user_data(base_dir=self.data_root)
 
+        from paths import data_dir as _default_data_dir
+
+        jobs_db = (self.data_root if self.data_root is not None else _default_data_dir()) / "jobs.db"
+        self.job_store = JobStore(db_path=jobs_db)
+        self.job_runner = JobRunner(self.job_store, data_root=self.data_root)
+        self.job_service = JobService(
+            self.job_store,
+            self.job_runner,
+            on_event=lambda ev, payload: self._emit(ev, payload, broadcast=True),
+            stop_event=self.supervisor.stop_event,
+        )
+
         self.confirm_broker = ConfirmationBroker(
             on_request=self._on_broker_request,
-            on_timeout=lambda req_id: self._emit(
-                "confirmation_timeout", {"request_id": req_id}
-            ),
+            on_timeout=self._on_broker_timeout,
             default_timeout=60.0,
         )
         self._pending_confirm_users: dict[str, str] = {}
+        self._pending_confirm_callbacks: dict[str, Optional[EventCallback]] = {}
+        self._turn_local = threading.local()
 
     def add_listener(self, cb: EventCallback) -> None:
         with self._listeners_lock:
@@ -107,12 +120,16 @@ class CoreRuntime:
         event_type: str,
         payload: dict[str, Any],
         turn_cb: Optional[EventCallback] = None,
+        broadcast: bool = False,
     ) -> None:
         if turn_cb is not None:
             try:
                 turn_cb(event_type, payload)
             except Exception:
                 logger.exception("Turn event callback failed for %s", event_type)
+            return
+        if not broadcast:
+            return
         with self._listeners_lock:
             listeners = list(self._listeners)
         for cb in listeners:
@@ -122,7 +139,10 @@ class CoreRuntime:
                 logger.exception("Runtime listener failed for %s", event_type)
 
     def _on_broker_request(self, req_id: str, title: str, message: str) -> None:
-        user_id = self._pending_confirm_users.pop(req_id, "default")
+        user_id = getattr(self._turn_local, "user_id", "default")
+        turn_cb = getattr(self._turn_local, "event_callback", None)
+        self._pending_confirm_users[req_id] = user_id
+        self._pending_confirm_callbacks[req_id] = turn_cb
         self._emit(
             "confirmation_request",
             {
@@ -131,10 +151,34 @@ class CoreRuntime:
                 "message": message,
                 "user_id": user_id,
             },
+            turn_cb=turn_cb,
         )
 
-    def answer_confirmation(self, request_id: str, allowed: bool) -> bool:
-        return self.confirm_broker.answer(request_id, allowed)
+    def _on_broker_timeout(self, req_id: str) -> None:
+        user_id = self._pending_confirm_users.pop(req_id, "default")
+        turn_cb = self._pending_confirm_callbacks.pop(req_id, None)
+        self._emit(
+            "confirmation_timeout",
+            {"request_id": req_id, "user_id": user_id},
+            turn_cb=turn_cb,
+        )
+
+    def answer_confirmation(
+        self,
+        request_id: str,
+        allowed: bool,
+        user_id: Optional[str] = None,
+        is_admin: bool = False,
+    ) -> bool:
+        owner = self._pending_confirm_users.get(request_id)
+        if owner is not None and user_id is not None and not is_admin:
+            if normalize_user_id(user_id) != owner:
+                raise PermissionError("Confirmation belongs to another user.")
+        ok = self.confirm_broker.answer(request_id, allowed)
+        if ok:
+            self._pending_confirm_users.pop(request_id, None)
+            self._pending_confirm_callbacks.pop(request_id, None)
+        return ok
 
     def get_session(self, user_id: str = "default") -> UserSession:
         uid = normalize_user_id(user_id)
@@ -158,23 +202,11 @@ class CoreRuntime:
             session_holder: dict[str, UserSession] = {}
 
             def _confirm_wrapper(title: str, message: str) -> bool:
-                sess = session_holder.get("session")
-                # Release per-user turn_lock while waiting for confirmation so other
-                # operations for this user are not blocked during a 60s wait.
-                released = False
-                if sess is not None and sess.turn_lock.locked():
-                    try:
-                        sess.turn_lock.release()
-                        released = True
-                    except RuntimeError:
-                        released = False
-                try:
-                    if self._explicit_confirm_callback is not None:
-                        return bool(self._explicit_confirm_callback(title, message))
-                    return self.confirm_broker.request(title, message, timeout=60.0)
-                finally:
-                    if released and sess is not None:
-                        sess.turn_lock.acquire()
+                # Keep per-user turn_lock held during confirmation so concurrent turns
+                # for the same user cannot interleave history.
+                if self._explicit_confirm_callback is not None:
+                    return bool(self._explicit_confirm_callback(title, message))
+                return self.confirm_broker.request(title, message, timeout=60.0)
 
             guardrails = SecurityGuardrails(confirm_callback=_confirm_wrapper)
             tools = AgentTools(
@@ -218,7 +250,7 @@ class CoreRuntime:
             return session
 
     def _on_reminder_due(self, user_id: str, message: str) -> None:
-        self._emit("reminder_due", {"user_id": user_id, "message": message})
+        self._emit("reminder_due", {"user_id": user_id, "message": message}, broadcast=True)
 
     def set_confirm_callback(
         self, callback: Optional[Callable[[str, str], bool]]
@@ -272,15 +304,66 @@ class CoreRuntime:
 
     def export_history(self, out_path: Optional[Path] = None, user_id: str = "default") -> Path:
         sess = self.get_session(user_id)
-        target = Path(out_path) if out_path is not None else (sess.ctx.root / "conversation_export.json")
+        if out_path is not None:
+            target = Path(out_path)
+        else:
+            exports_dir = sess.ctx.root / "exports"
+            exports_dir.mkdir(parents=True, exist_ok=True)
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            target = exports_dir / f"{ts}.json"
         sess.conversation_store.export_json(target, user_id=sess.ctx.user_id)
         return target
 
+    def create_job(
+        self,
+        kind: str,
+        params: Optional[dict[str, Any]] = None,
+        grants: Optional[list[str]] = None,
+        user_id: str = "default",
+        schedule_cron: str = "",
+        idempotent: Optional[bool] = None,
+        next_run_at: float = 0.0,
+        interval_seconds: float = 0.0,
+        from_model: bool = False,
+    ) -> dict[str, Any]:
+        uid = normalize_user_id(user_id)
+        if from_model:
+            # Grants can never be set by model output; model-requested jobs go through ASK
+            grants_list = list(grants or [])
+            sess = self.get_session(uid)
+            allowed = sess.policy.confirm_callback(
+                "Approve Background Job",
+                f"Model requested job kind={kind} with grants={grants_list or ['none']}",
+            )
+            if not allowed:
+                raise PermissionError("User denied model-requested job creation.")
+            grants_list = []
+        else:
+            grants_list = list(grants or [])
+
+        jid = self.job_store.create_job(
+            kind=kind,
+            params=params,
+            grants=grants_list,
+            user_id=uid,
+            schedule_cron=schedule_cron,
+            idempotent=idempotent,
+            next_run_at=next_run_at,
+            interval_seconds=interval_seconds,
+        )
+        return self.job_store.get_job(jid, user_id=uid) or {"id": jid, "user_id": uid}
+
     def list_jobs(self, user_id: str = "default") -> dict[str, Any]:
-        sess = self.get_session(user_id)
-        with sess.reminders._lock:
-            reminders = [dict(r) for r in sess.reminders.reminders]
-        return {"user_id": sess.ctx.user_id, "reminders": reminders}
+        uid = normalize_user_id(user_id)
+        return {"user_id": uid, "jobs": self.job_store.list_jobs(user_id=uid)}
+
+    def get_job(self, job_id: str, user_id: str = "default") -> Optional[dict[str, Any]]:
+        uid = normalize_user_id(user_id)
+        return self.job_store.get_job(job_id, user_id=uid)
+
+    def cancel_job(self, job_id: str, user_id: str = "default") -> Optional[dict[str, Any]]:
+        uid = normalize_user_id(user_id)
+        return self.job_store.cancel_job(job_id, user_id=uid)
 
     def reindex_knowledge(self, user_id: str = "default") -> int:
         sess = self.get_session(user_id)
@@ -459,6 +542,7 @@ class CoreRuntime:
             route = "chat"
             tool_messages: list[dict[str, Any]] = []
             final_response = ""
+            streamed_tokens = False
             turn_tainted = False
             registry = sess.tool_registry
             use_native = (
@@ -481,6 +565,8 @@ class CoreRuntime:
             )
             sess.guardrails.output_guard.set_system_prompt(system_prompt)
 
+            self._turn_local.user_id = sess.ctx.user_id
+            self._turn_local.event_callback = event_callback
             try:
                 for step in range(self.max_agent_steps):
                     messages = build_messages(
@@ -490,7 +576,48 @@ class CoreRuntime:
                         memory_context=memory_context,
                         tool_messages=tool_messages,
                     )
-                    result = sess.llm.chat(messages, tools=ollama_tools)
+                    stream_buf: list[str] = []
+                    stream_mode = {"state": "unknown"}  # unknown | plain | json
+
+                    def _on_chunk(piece: str) -> None:
+                        if event_callback is None or not piece:
+                            return
+                        if stream_mode["state"] == "plain":
+                            self._emit(
+                                "token",
+                                {"text": piece, "user_id": sess.ctx.user_id},
+                                event_callback,
+                            )
+                            return
+                        if stream_mode["state"] == "json":
+                            return
+                        stream_buf.append(piece)
+                        joined = "".join(stream_buf)
+                        stripped = joined.lstrip()
+                        if not stripped:
+                            return
+                        if stripped.startswith("{"):
+                            stream_mode["state"] = "json"
+                        else:
+                            stream_mode["state"] = "plain"
+                            self._emit(
+                                "token",
+                                {"text": joined, "user_id": sess.ctx.user_id},
+                                event_callback,
+                            )
+                            stream_buf.clear()
+
+                    chat_opts = (
+                        {"stream": True, "on_chunk": _on_chunk}
+                        if event_callback is not None
+                        else None
+                    )
+                    if memory_context:
+                        chat_opts = dict(chat_opts or {})
+                        chat_opts["data_classes"] = ["memory"]
+                    result = sess.llm.chat(messages, tools=ollama_tools, options=chat_opts)
+                    if stream_mode["state"] == "plain" and not result.tool_calls:
+                        streamed_tokens = True
                     decision = parse_decision(result)
 
                     if decision.kind == "malformed":
@@ -606,7 +733,24 @@ class CoreRuntime:
                             }
                         ],
                     )
-                    summary_res = sess.llm.chat(summary_messages, tools=None)
+                    summary_res = sess.llm.chat(
+                        summary_messages,
+                        tools=None,
+                        options=(
+                            {
+                                "stream": True,
+                                "on_chunk": lambda p: self._emit(
+                                    "token",
+                                    {"text": p, "user_id": sess.ctx.user_id},
+                                    event_callback,
+                                ),
+                            }
+                            if event_callback is not None
+                            else None
+                        ),
+                    )
+                    if event_callback is not None and summary_res.text:
+                        streamed_tokens = True
                     output_result = sess.guardrails.process_output(summary_res.text)
                     final_response = output_result["processed_response"]
             except LLMError as e:
@@ -619,6 +763,9 @@ class CoreRuntime:
                     "logs": sess.guardrails.security_logs,
                     "risk_score": risk_score,
                 }
+            finally:
+                self._turn_local.user_id = "default"
+                self._turn_local.event_callback = None
 
             sess.conversation_store.append_turn(
                 user_text=processed_prompt,
@@ -631,13 +778,40 @@ class CoreRuntime:
             if origin == "user":
                 sess.chat_history.append((processed_prompt, final_response))
 
-            self._emit("token", {"text": final_response, "user_id": sess.ctx.user_id}, event_callback)
+            if not streamed_tokens:
+                self._emit("token", {"text": final_response, "user_id": sess.ctx.user_id}, event_callback)
             return {
                 "route": route,
                 "text": final_response,
                 "logs": sess.guardrails.security_logs,
                 "risk_score": risk_score,
             }
+
+    def start_background_services(self) -> None:
+        """Start daemon-owned background knowledge indexing and proactive loop (if online & enabled)."""
+        if getattr(self, "_bg_started", False):
+            return
+        self._bg_started = True
+
+        def _bg_index():
+            try:
+                self.reindex_knowledge(user_id="default")
+            except Exception as e:
+                logger.warning("Background knowledge indexing skipped: %s", e)
+
+        self.supervisor.start_background("kb_indexer", target=_bg_index)
+        self.job_service.start()
+
+        if bool(self.cfg.get("assistant", {}).get("enable_proactive_daemon", False)):
+            from core.egress import EgressGate
+            from services import proactive_daemon_loop
+
+            if EgressGate.from_config(self.cfg).is_online_allowed(purpose="proactive_daemon"):
+                self.supervisor.start_background(
+                    "proactive_daemon",
+                    target=proactive_daemon_loop,
+                    args=(self, self.cfg, self.supervisor.stop_event),
+                )
 
     def shutdown(self) -> None:
         self.confirm_broker.close()
@@ -647,3 +821,36 @@ class CoreRuntime:
         for sess in sessions:
             sess.reminders.stop_scheduler()
             sess.conversation_store.close()
+        self.job_store.close()
+
+
+def re_embed_users(
+    user_id: str = "default",
+    all_users: bool = False,
+    cfg: Optional[dict] = None,
+    data_root: Optional[Path] = None,
+) -> dict[str, int]:
+    """Re-embed memory collections for one or all users via MemoryManager.open_for_reembed."""
+    from paths import data_dir
+
+    active_cfg = cfg or get_config()
+    base = Path(data_root).resolve() if data_root is not None else data_dir()
+    if all_users:
+        users_dir = base / "users"
+        user_ids = (
+            [p.name for p in sorted(users_dir.iterdir()) if p.is_dir()]
+            if users_dir.exists()
+            else ["default"]
+        )
+    else:
+        user_ids = [user_id]
+
+    counts: dict[str, int] = {}
+    for uid in user_ids:
+        ctx = UserContext(user_id=uid, base_dir=base)
+        ctx.ensure_dirs()
+        mm = MemoryManager.open_for_reembed(
+            db_path=str(ctx.memory_dir), cfg=active_cfg, user_id=ctx.user_id
+        )
+        counts[ctx.user_id] = mm.re_embed(cfg=active_cfg)
+    return counts

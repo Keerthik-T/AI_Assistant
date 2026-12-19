@@ -64,6 +64,7 @@ class LLMEngine:
         registry: Optional[ProviderRegistry] = None,
     ) -> None:
         full_cfg = cfg or get_config()
+        self._cfg = full_cfg
         llm_cfg = full_cfg["llm"]
         self._llm_cfg = llm_cfg
         self._lock = threading.Lock()
@@ -166,10 +167,19 @@ class LLMEngine:
         messages: list[dict[str, Any]],
         tools: Optional[list[dict[str, Any]]] = None,
         options: Optional[dict[str, Any]] = None,
+        data_classes: Optional[list[str]] = None,
     ) -> ChatResult:
+        from core.egress import check_data_class_routing
+
+        merged_opts = dict(options or {})
+        eff_data_classes = data_classes or merged_opts.pop("data_classes", None)
+        check_data_class_routing(
+            getattr(self, "_cfg", getattr(self, "cfg", {})),
+            eff_data_classes,
+            is_local=self.is_local,
+        )
         with self._lock:
             active_model = self._current_model
-        merged_opts = dict(options or {})
         merged_opts.setdefault("model", active_model)
         merged_opts.setdefault("temperature", self.temperature)
         outbound_messages = messages

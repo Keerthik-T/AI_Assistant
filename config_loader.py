@@ -63,6 +63,13 @@ DEFAULT_CONFIG = {
     "network": {
         "mode": "auto",
     },
+    "sandbox": {
+        "mode": "strict",
+    },
+    "routing": {
+        "local_only": ["email", "project", "memory"],
+        "allow_remote": [],
+    },
     "embeddings": {
         "provider": "local_hash",
         "model": "local-hash-384",

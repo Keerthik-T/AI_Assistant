@@ -75,55 +75,10 @@ def test_logging_setup_redacts_file_and_security_logs(tmp_path):
 
 
 def test_orchestrator_pipeline_does_not_log_raw_prompt_or_tool_args(tmp_path):
-    import importlib
-    import sys
     import types
+    from core.runtime import CoreRuntime
     from logging_setup import configure_logging
-
-    fake_names = (
-        "llm_engine",
-        "memory_manager",
-        "reminder_manager",
-        "tools",
-        "tts_engine",
-    )
-    saved = {n: sys.modules.get(n) for n in fake_names}
-    for n in fake_names:
-        m = types.ModuleType(n)
-        m.LLMEngine = object
-        m.MemoryManager = object
-        m.ReminderManager = object
-        m.AgentTools = object
-        m.TTSEngine = object
-        m.TTSUnavailable = RuntimeError
-        if n == "tools":
-            from tool_registry import ToolRegistry, ToolSpec, coerce_arg
-
-            def _fake_build_tool_registry(tools_obj, guardrails=None, default_location="Fontaine", policy=None):
-                reg = ToolRegistry(policy=policy)
-                reg.register(
-                    ToolSpec(
-                        name="weather",
-                        risk="SAFE",
-                        handler=lambda args: ("weather", tools_obj.get_weather(coerce_arg(args, "location"))),
-                    )
-                )
-                return reg
-
-            m.build_tool_registry = _fake_build_tool_registry
-        sys.modules[n] = m
-
-    sys.modules.pop("orchestrator", None)
-    try:
-        orchestrator_mod = importlib.import_module("orchestrator")
-    finally:
-        for n, prev in saved.items():
-            if prev is None:
-                sys.modules.pop(n, None)
-            else:
-                sys.modules[n] = prev
-
-    FurinaOrchestrator = orchestrator_mod.FurinaOrchestrator
+    from tool_registry import ToolRegistry, ToolSpec, coerce_arg
 
     log_file = tmp_path / "pipeline.log"
     logger = configure_logging(log_file=log_file, level=logging.INFO)
@@ -131,6 +86,10 @@ def test_orchestrator_pipeline_does_not_log_raw_prompt_or_tool_args(tmp_path):
     class FakeLLM:
         def __init__(self):
             self.calls = 0
+            self.current_model = "fake"
+
+        def resolve_tool_mode(self):
+            return "json"
 
         def chat(self, messages, tools=None, options=None):
             self.calls += 1
@@ -140,55 +99,23 @@ def test_orchestrator_pipeline_does_not_log_raw_prompt_or_tool_args(tmp_path):
                 text = '{"answer": "Done in port 11434, year 2026."}'
             return types.SimpleNamespace(text=text, tool_calls=[], model="fake", raw_meta={})
 
-    class FakeMemory:
-        def format_context_for_prompt(self, query):
-            return ""
-
-        def recall(self, query, n_results=3):
-            return []
-
-    class FakeReminders:
-        def start(self):
-            pass
-
-    class FakeTools:
-        def set_confirm_callback(self, cb):
-            pass
-
-        def get_weather(self, city):
-            return f"Sunny in {city}"
-
-    orch = FurinaOrchestrator.__new__(FurinaOrchestrator)
-    import threading
-    from guardrails import SecurityGuardrails
-
-    orch.cfg = {}
-    orch.pipeline_lock = threading.Lock()
-    orch.guardrails = SecurityGuardrails()
-    orch.llm = FakeLLM()
-    orch.memory = FakeMemory()
-    orch.reminders = FakeReminders()
-    orch.tools = FakeTools()
-    class FakeTTS:
-        dynamic_expression = False
-
-        def speak_segments(self, *args, **kwargs):
-            return False
-
-    orch.tts = FakeTTS()
-    orch.tts_model_ready = False
-    orch.tts_speed = 1.0
-    orch.tts_voice = "af_bella"
-    orch.audio_output_path = "static/response.wav"
-    orch.is_sleeping = False
-    orch.max_agent_steps = 3
-    orch.chat_history = []
-    orch.max_history_turns = 6
-    orch.default_location = "Fontaine"
-    orch.has_sent_system_prompt = True
+    rt = CoreRuntime(data_root=tmp_path)
+    sess = rt.get_session("default")
+    sess.llm = FakeLLM()
+    sess.tools.get_weather = lambda city: f"Sunny in {city}"
+    reg = ToolRegistry(policy=sess.policy)
+    reg.register(
+        ToolSpec(
+            name="weather",
+            risk="SAFE",
+            handler=lambda args: ("weather", sess.tools.get_weather(coerce_arg(args, "location"))),
+        )
+    )
+    sess.tool_registry = reg
 
     secret_prompt = "Remind me in 10 minutes at port 11434 with ghp_1234567890abcdef1234567890abcdef1234"
-    orch.route_and_execute(secret_prompt)
+    res = rt.run_turn(secret_prompt, user_id="default")
+    rt.shutdown()
 
     for h in logger.handlers:
         h.flush()
@@ -197,7 +124,7 @@ def test_orchestrator_pipeline_does_not_log_raw_prompt_or_tool_args(tmp_path):
     assert "ghp_1234567890abcdef1234567890abcdef1234" not in log_contents
     assert "SecretCityXYZ" not in log_contents
     assert "Remind me in 10 minutes" not in log_contents
-    for entry in orch.guardrails.security_logs:
+    for entry in res["logs"]:
         assert "ghp_1234567890abcdef1234567890abcdef1234" not in entry["details"]
         assert "SecretCityXYZ" not in entry["details"]
         assert "Remind me in 10 minutes" not in entry["details"]

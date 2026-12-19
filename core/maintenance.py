@@ -80,15 +80,22 @@ def run_maintenance_digest(
 
     test_result = "(no test command configured)"
     if test_command:
-        proc = subprocess.run(
-            shlex.split(test_command),
-            cwd=str(root),
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-        test_result = f"exit={proc.returncode}\n{(proc.stdout + proc.stderr).strip()[:1000]}"
+        from core.sandbox import SandboxUnavailableError, run_sandboxed
+
+        try:
+            proc_res = run_sandboxed(
+                shlex.split(test_command),
+                cwd=root,
+                timeout=60.0,
+                net="none",
+                mode="strict",
+            )
+            test_result = (
+                f"exit={proc_res['returncode']}\n"
+                f"{(proc_res['stdout'] + proc_res['stderr']).strip()[:1000]}"
+            )
+        except SandboxUnavailableError as exc:
+            test_result = f"sandbox_refused: {exc}"
 
     lock_notes = _scan_lockfiles_offline(root)
     todos = _scan_todos(root)
