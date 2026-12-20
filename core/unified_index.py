@@ -1,8 +1,11 @@
-"""Stage 5C: Unified per-user local FTS5 index with provenance, trust labels, and secret denylist."""
+"""WP-A3 / Stage 5C: Unified per-user local FTS5 + vector RRF index with provenance and secret denylist."""
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
+import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -32,13 +35,103 @@ _TEXT_EXTS = frozenset(
     }
 )
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "does",
+        "for",
+        "from",
+        "how",
+        "i",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "need",
+        "of",
+        "often",
+        "on",
+        "or",
+        "the",
+        "to",
+        "was",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "with",
+        "you",
+        "your",
+    }
+)
+
+_EXTENDED_SECRET_GLOBS = (
+    "cred*",
+    "secret*",
+    "token*",
+    "*.kdbx",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    "*.pem",
+    "*.key",
+    "*.p12",
+)
+_EXTENDED_SECRET_DIRS = frozenset({".aws", ".ssh"})
+
+
+def _is_unified_secret(rel_path: Path) -> bool:
+    if _is_secret_file(rel_path):
+        return True
+    parts_lower = [p.lower() for p in rel_path.parts]
+    if any(p in _EXTENDED_SECRET_DIRS for p in parts_lower):
+        return True
+    name_lower = rel_path.name.lower()
+    for pat in _EXTENDED_SECRET_GLOBS:
+        if fnmatch.fnmatch(name_lower, pat):
+            return True
+    return False
+
+
+def _embed_text_local(text: str, dims: int = 128) -> Optional[list[float]]:
+    try:
+        from memory_manager import LocalHashEmbeddingFunction
+
+        fn = LocalHashEmbeddingFunction(dims=dims)
+        vecs = fn([text])
+        return [float(x) for x in vecs[0]] if vecs else None
+    except Exception:
+        return None
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0.0 or nb == 0.0:
+        return 0.0
+    return dot / (na * nb)
 
 
 class UnifiedIndex:
-    """Per-user SQLite FTS5 index across notes, files, mail, projects, and cached web pages."""
+    """Per-user SQLite FTS5 + vector RRF index across notes, files, mail, projects, news, and web cache."""
 
-    def __init__(self, user_root: Path | str) -> None:
+    def __init__(self, user_root: Path | str, enabled_sources: Optional[set[str]] = None) -> None:
         self.user_root = Path(user_root)
+        self.enabled_sources = set(enabled_sources) if enabled_sources is not None else None
         self.db_path = self.user_root / "unified_index.db"
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -70,6 +163,14 @@ class UnifiedIndex:
                 )
                 """
             )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS unified_vectors (
+                    doc_id TEXT PRIMARY KEY,
+                    vec_json TEXT NOT NULL
+                )
+                """
+            )
             self._conn.commit()
 
     def upsert(
@@ -86,7 +187,9 @@ class UnifiedIndex:
         """Insert or update a document incrementally. Returns True if changed."""
         ts = float(fetched_at if fetched_at is not None else time.time())
         norm_trust = "untrusted" if str(trust).lower() == "untrusted" else "trusted"
-        digest = hashlib.sha256(f"{source}\0{uri}\0{title}\0{body}\0{norm_trust}".encode("utf-8", errors="ignore")).hexdigest()
+        digest = hashlib.sha256(
+            f"{source}\0{uri}\0{title}\0{body}\0{norm_trust}".encode("utf-8", errors="ignore")
+        ).hexdigest()
         with self._lock:
             row = self._conn.execute(
                 "SELECT content_hash FROM unified_docs WHERE doc_id = ?",
@@ -114,21 +217,49 @@ class UnifiedIndex:
                 "INSERT INTO unified_docs_fts (doc_id, source, uri, title, body) VALUES (?, ?, ?, ?, ?)",
                 (doc_id, source, uri, title, body),
             )
+            vec = _embed_text_local(f"{title}\n{body[:2000]}")
+            if vec is not None:
+                self._conn.execute(
+                    """
+                    INSERT INTO unified_vectors (doc_id, vec_json) VALUES (?, ?)
+                    ON CONFLICT(doc_id) DO UPDATE SET vec_json=excluded.vec_json
+                    """,
+                    (doc_id, json.dumps(vec)),
+                )
             self._conn.commit()
         return True
+
+    def delete(self, doc_id: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM unified_docs WHERE doc_id = ?", (doc_id,))
+            self._conn.execute("DELETE FROM unified_docs_fts WHERE doc_id = ?", (doc_id,))
+            self._conn.execute("DELETE FROM unified_vectors WHERE doc_id = ?", (doc_id,))
+            self._conn.commit()
 
     def search(
         self,
         query: str,
         *,
         source: Optional[str] = None,
+        since: Optional[float] = None,
+        enabled_sources: Optional[set[str]] = None,
         limit: int = 8,
     ) -> list[dict[str, Any]]:
-        """Search unified index using FTS5 with provenance and trust labels."""
-        tokens = _FTS_TOKEN_RE.findall(query or "")
-        if not tokens:
+        """Search unified index with OR/BM25 + vector reciprocal rank fusion."""
+        raw_tokens = [t.lower() for t in _FTS_TOKEN_RE.findall(query or "")]
+        terms = [t for t in raw_tokens if t not in _STOPWORDS]
+        if not terms:
+            terms = raw_tokens
+        if not terms:
             return []
-        fts_query = " ".join(f'"{t}"' for t in tokens[:12])
+
+        cap = min(8, max(1, int(limit)))
+        active_sources = enabled_sources if enabled_sources is not None else self.enabled_sources
+
+        # Build FTS5 OR query with prefix matching for terms >= 4 chars
+        fts_parts = [f'"{t}"*' if len(t) >= 4 else f'"{t}"' for t in terms[:12]]
+        fts_query = " OR ".join(fts_parts)
+
         sql = (
             "SELECT d.doc_id, d.source, d.uri, d.title, d.body, d.fetched_at, d.trust "
             "FROM unified_docs_fts f "
@@ -139,22 +270,71 @@ class UnifiedIndex:
         if source:
             sql += "AND d.source = ? "
             params.append(source)
-        sql += "ORDER BY bm25(unified_docs_fts) LIMIT ?"
-        params.append(max(1, int(limit)))
+        if since is not None:
+            sql += "AND d.fetched_at >= ? "
+            params.append(float(since))
+        sql += "ORDER BY bm25(unified_docs_fts) ASC LIMIT 30"
 
         with self._lock:
-            rows = self._conn.execute(sql, tuple(params)).fetchall()
+            bm25_rows = self._conn.execute(sql, tuple(params)).fetchall()
+
+            # Vector search fallback/fusion
+            q_vec = _embed_text_local(" ".join(terms))
+            vec_rows: list[tuple[float, sqlite3.Row]] = []
+            if q_vec is not None:
+                v_sql = (
+                    "SELECT d.doc_id, d.source, d.uri, d.title, d.body, d.fetched_at, d.trust, v.vec_json "
+                    "FROM unified_docs d JOIN unified_vectors v ON d.doc_id = v.doc_id WHERE 1=1 "
+                )
+                v_params: list[Any] = []
+                if source:
+                    v_sql += "AND d.source = ? "
+                    v_params.append(source)
+                if since is not None:
+                    v_sql += "AND d.fetched_at >= ? "
+                    v_params.append(float(since))
+                for r in self._conn.execute(v_sql, tuple(v_params)).fetchall():
+                    if active_sources is not None and r["source"] not in active_sources:
+                        continue
+                    try:
+                        sim = _cosine(q_vec, json.loads(r["vec_json"]))
+                        if sim > 0.0:
+                            vec_rows.append((sim, r))
+                    except Exception:
+                        continue
+                vec_rows.sort(key=lambda pair: pair[0], reverse=True)
+
+        docs_by_id: dict[str, sqlite3.Row] = {}
+        rrf_scores: dict[str, float] = {}
+
+        bm25_rank = 0
+        for r in bm25_rows:
+            if active_sources is not None and r["source"] not in active_sources:
+                continue
+            bm25_rank += 1
+            did = r["doc_id"]
+            docs_by_id[did] = r
+            # Weight BM25 slightly higher than hash-vector tie-breaker
+            rrf_scores[did] = rrf_scores.get(did, 0.0) + (2.0 / (60 + bm25_rank))
+
+        for v_rank, (_sim, r) in enumerate(vec_rows[:20], 1):
+            did = r["doc_id"]
+            docs_by_id.setdefault(did, r)
+            rrf_scores[did] = rrf_scores.get(did, 0.0) + (1.0 / (60 + v_rank))
+
+        # Only return docs that matched BM25 or had meaningful vector match; rank by RRF
+        ranked_ids = sorted(rrf_scores.keys(), key=lambda did: rrf_scores[did], reverse=True)[:cap]
         results: list[dict[str, Any]] = []
-        for r in rows:
+        for did in ranked_ids:
+            r = docs_by_id[did]
             body_txt = r["body"] or ""
-            snippet = body_txt[:280].replace("\n", " ").strip()
             results.append(
                 {
                     "doc_id": r["doc_id"],
                     "source": r["source"],
                     "uri": r["uri"],
                     "title": r["title"],
-                    "snippet": snippet,
+                    "snippet": body_txt[:280].replace("\n", " ").strip(),
                     "fetched_at": r["fetched_at"],
                     "trust": r["trust"],
                 }
@@ -162,7 +342,7 @@ class UnifiedIndex:
         return results
 
     def sync_paths(self, paths: Iterable[Path | str], source: str = "notes", trust: str = "trusted") -> int:
-        """Incrementally index text files under paths, enforcing the secret denylist."""
+        """Incrementally index text files under paths, enforcing the extended secret denylist."""
         indexed = 0
         for raw in paths:
             root = Path(raw).expanduser()
@@ -176,7 +356,7 @@ class UnifiedIndex:
                     rel = p.relative_to(root) if root.is_dir() else Path(p.name)
                 except Exception:
                     rel = Path(p.name)
-                if _is_secret_file(rel) or _is_secret_file(Path(p.name)):
+                if _is_unified_secret(rel) or _is_unified_secret(Path(p.name)):
                     continue
                 if p.suffix.lower() not in _TEXT_EXTS:
                     continue

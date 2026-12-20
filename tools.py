@@ -175,10 +175,10 @@ class AgentTools:
         if store is None:
             return "Error: mail store requires a user_root."
         try:
-            did = store.save_draft(to, subject, body)
+            _did, msg = store.save_draft_imap(to=to, subject=subject, body=body, egress=self.egress_gate)
+            return msg
         finally:
             store.close()
-        return f"Saved draft {did} to Drafts folder (not sent)."
 
     def calendar_upcoming(self, days: int = 7) -> str:
         store = self._get_mail_store()
@@ -224,6 +224,25 @@ class AgentTools:
         from core.research import save_note
 
         return save_note(self.user_root, title=title, content=content)
+
+    def research_topics(self) -> str:
+        if self.user_root is None:
+            return "Error: research store requires a user_root."
+        from core.research import list_research_topics
+
+        topics = list_research_topics(self.user_root)
+        if not topics:
+            return "No configured research topics."
+        return "\n".join(f"- {t['topic']}: sources={t.get('sources')} schedule={t.get('schedule') or 'manual'}" for t in topics)
+
+    def research_add_topic(self, topic: str, sources: list[str], schedule: str = "") -> str:
+        if self.user_root is None:
+            return "Error: research store requires a user_root."
+        from core.research import add_research_topic
+
+        uid = self.user_root.name if self.user_root.parent.name == "users" else "default"
+        entry = add_research_topic(self.user_root, topic=topic, sources=list(sources or []), schedule=schedule, user_id=uid)
+        return f"Added research topic '{entry['topic']}' (schedule={entry.get('schedule') or 'manual'})."
 
     def set_confirm_callback(self, callback):
         self.confirm_callback = callback
@@ -873,6 +892,7 @@ def build_tool_registry(
                 "required": ["query"],
             },
             risk="SAFE",
+            reads_external=True,
             egress="none",
             handler=lambda args: ("contacts_lookup", tools.contacts_lookup(coerce_arg(args, "query", 0))),
             prompt_hint='{"query": "..."}',
@@ -890,6 +910,40 @@ def build_tool_registry(
             egress="none",
             handler=lambda args: ("research_digest", tools.research_digest(coerce_arg(args, "topic", 0, ""))),
             prompt_hint='{"topic": "..."}',
+        ),
+        ToolSpec(
+            name="research_topics",
+            description="List configured per-user research topics and schedules.",
+            params_schema={"type": "object", "properties": {}, "required": []},
+            risk="SAFE",
+            egress="none",
+            handler=lambda args: ("research_topics", tools.research_topics()),
+            prompt_hint="{}",
+        ),
+        ToolSpec(
+            name="research_add_topic",
+            description="Add a recurring research topic with sources and schedule (requires confirmation).",
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "Topic name"},
+                    "sources": {"type": "array", "description": "List of feed/page URLs"},
+                    "schedule": {"type": "string", "description": "Cron schedule"},
+                },
+                "required": ["topic", "sources"],
+            },
+            risk="WRITE",
+            requires_confirm=True,
+            egress="none",
+            handler=lambda args: (
+                "research_add_topic",
+                tools.research_add_topic(
+                    coerce_arg(args, "topic", 0),
+                    list(args.get("sources", [])) if isinstance(args, dict) else [coerce_arg(args, "sources", 1)],
+                    coerce_arg(args, "schedule", 2, ""),
+                ),
+            ),
+            prompt_hint='{"topic": "...", "sources": ["https://..."], "schedule": "0 * * * *"}',
         ),
         ToolSpec(
             name="store_note",

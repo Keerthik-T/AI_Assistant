@@ -21,6 +21,8 @@ def test_r3_1_linux_bwrap_runs_real_pytest_and_blocks_secrets_and_network(tmp_pa
         pytest.skip("Linux bwrap test skipped on non-Linux platform")
     net_ok, fs_ok = probe_sandbox_capabilities(backend="native")
     if not (net_ok and fs_ok and shutil.which("bwrap")):
+        if os.environ.get("FURINAOS_REQUIRE_SANDBOX") == "bwrap":
+            pytest.fail("FURINAOS_REQUIRE_SANDBOX=bwrap set, but bwrap is unavailable")
         pytest.skip("bubblewrap (bwrap) not available or unprivileged userns disabled")
 
     monkeypatch.setenv("FURINAOS_GITHUB_TOKEN", "ghp_secret_in_env")
@@ -82,6 +84,8 @@ def test_r3_1_macos_sandbox_exec_runs_real_pytest(tmp_path):
         pytest.skip("macOS sandbox-exec test skipped on non-macOS platform")
     net_ok, fs_ok = probe_sandbox_capabilities(backend="native")
     if not (net_ok and fs_ok):
+        if os.environ.get("FURINAOS_REQUIRE_SANDBOX") == "sandbox-exec":
+            pytest.fail("FURINAOS_REQUIRE_SANDBOX=sandbox-exec set, but sandbox-exec is unavailable")
         pytest.skip("macOS sandbox-exec unavailable")
 
     repo = tmp_path / "toy_repo"
@@ -103,6 +107,8 @@ def test_r3_1_macos_sandbox_exec_runs_real_pytest(tmp_path):
 def test_r3_1_docker_backend_runs_real_pytest(tmp_path):
     net_ok, fs_ok = probe_sandbox_capabilities(backend="docker")
     if not (net_ok and fs_ok):
+        if os.environ.get("FURINAOS_REQUIRE_SANDBOX") == "docker":
+            pytest.fail("FURINAOS_REQUIRE_SANDBOX=docker set, but Docker daemon is unavailable")
         pytest.skip("Docker daemon unavailable")
 
     repo = tmp_path / "toy_repo"

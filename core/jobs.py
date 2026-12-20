@@ -28,6 +28,7 @@ VALID_JOB_STATES = frozenset(
         "succeeded",
         "failed",
         "cancelled",
+        "skipped_offline",
     }
 )
 
@@ -331,7 +332,7 @@ class JobStore:
         job = self.get_job(job_id, user_id=user_id)
         if job is None:
             return None
-        if job["state"] in ("succeeded", "failed", "cancelled"):
+        if job["state"] in ("succeeded", "failed", "cancelled", "skipped_offline"):
             return job
         if job["pid"] > 0:
             _kill_process_tree(job["pid"])
@@ -499,14 +500,14 @@ class JobService:
                         "diffstat": up_params.get("diffstat", ""),
                         "patch_preview": patch_preview,
                     }
-                    # Emit event BEFORE committing waiting_approval to DB so no API poll sees it first
-                    self._emit_job_event("job_update", ev_payload)
+                    # Commit waiting_approval to DB first, then emit job_update event
                     self.store.update_state(
                         jid,
                         "waiting_approval",
                         append_log=f"Coding diff ready for approval ({up_params.get('branch', '')}).",
                         pid=0,
                     )
+                    self._emit_job_event("job_update", ev_payload)
                     updated = self.store.get_job(jid)
                 else:
                     ev_payload = {

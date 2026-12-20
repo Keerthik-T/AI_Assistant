@@ -148,6 +148,16 @@ class PermissionPolicy:
         ]
         self.confirm_callback = confirm_callback
         self._is_interactive = is_interactive
+        self._user_texts: list[str] = []
+        self._known_contacts: set[str] = set()
+
+    def set_turn_context(
+        self,
+        user_texts: Optional[Iterable[str]] = None,
+        known_contacts: Optional[Iterable[str]] = None,
+    ) -> None:
+        self._user_texts = [str(t) for t in (user_texts or []) if t]
+        self._known_contacts = {str(c).strip().lower() for c in (known_contacts or []) if c}
 
     def _terminal_interactive(self) -> bool:
         if self._is_interactive is not None:
@@ -285,6 +295,13 @@ class PermissionPolicy:
                 source = args.get("source") if isinstance(args, dict) else None
                 if source != "user_stated":
                     return "DENY"
+            if spec.egress == "network":
+                target_val = (
+                    coerce_arg(args, "url", 0, "")
+                    or coerce_arg(args, "query", 0, "")
+                ).strip()
+                if not target_val or not any(target_val in ut for ut in self._user_texts):
+                    return "DENY"
 
         if spec.arg_validator is not None:
             override, _reason = spec.arg_validator(args, self)
@@ -321,8 +338,29 @@ class PermissionPolicy:
             to = coerce_arg(args, "to", 0, "")
             subject = coerce_arg(args, "subject", 1, "")
             body = coerce_arg(args, "body", 2, "")
+            flags = []
+            for recip in [r.strip() for r in to.split(",") if r.strip()]:
+                if tainted and recip.lower() not in self._known_contacts:
+                    flags.append(f"{recip} [UNVERIFIED RECIPIENT - not in contacts/thread]")
+                else:
+                    flags.append(recip)
+            recip_line = ", ".join(flags) if flags else to
             title = "Confirm Save Email Draft"
-            msg = f"Save draft to Drafts folder (will NOT send)?\nTo: {to}\nSubject: {subject}\n\n{body}"
+            msg = f"Save draft to Drafts folder (will NOT send)?\nTo: {recip_line}\nSubject: {subject}\n\n{body}"
+        elif spec.name == "fetch_page":
+            url = coerce_arg(args, "url", 0, "")
+            title = "Confirm Fetch Page"
+            msg = f"Allow fetching full URL?\n{url}"
+        elif spec.name == "web_search":
+            q = coerce_arg(args, "query", 0, "")
+            title = "Confirm Web Search"
+            msg = f"Allow web search?\nQuery: {q}"
+        elif spec.name == "research_add_topic":
+            topic = coerce_arg(args, "topic", 0, "")
+            sources = args.get("sources", []) if isinstance(args, dict) else coerce_arg(args, "sources", 1, "")
+            schedule = coerce_arg(args, "schedule", 2, "")
+            title = "Confirm Add Research Topic"
+            msg = f"Add research topic '{topic}'?\nSources: {sources}\nSchedule: {schedule or 'manual'}"
         elif spec.name == "execute":
             raw_cmd = coerce_arg(args, "command", 0, "")
             resolved_exe, _, _ = resolve_executable(raw_cmd)

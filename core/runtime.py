@@ -704,6 +704,13 @@ class CoreRuntime:
             import uuid as _uuid
             turn_id = _uuid.uuid4().hex[:12]
             registry = sess.tool_registry
+            user_texts = [prompt] + [
+                str(m.get("content", ""))
+                for m in getattr(sess, "recent_turns", [])
+                if isinstance(m, dict) and m.get("role") == "user"
+            ]
+            if hasattr(sess.policy, "set_turn_context"):
+                sess.policy.set_turn_context(user_texts=user_texts)
             use_native = (
                 hasattr(sess.llm, "resolve_tool_mode")
                 and sess.llm.resolve_tool_mode() == "native"

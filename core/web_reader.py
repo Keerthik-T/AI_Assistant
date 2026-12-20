@@ -13,6 +13,7 @@ from typing import Any, Optional
 from urllib.parse import urlparse
 
 from core.egress import EgressBlockedError, EgressGate
+from core.sanitize import sanitize_html, sanitize_text
 
 DEFAULT_MAX_PAGE_BYTES = 512 * 1024  # 512 KB
 _ALLOWED_CONTENT_TYPE_PREFIXES = (
@@ -22,42 +23,20 @@ _ALLOWED_CONTENT_TYPE_PREFIXES = (
     "application/xml",
 )
 
-_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
-_STRIP_BLOCKS_RE = re.compile(
-    r"<(script|style|noscript|nav|footer|svg)\b[^>]*>.*?</\1>",
-    re.IGNORECASE | re.DOTALL,
-)
-_HEADING_RE = re.compile(r"<h([1-6])\b[^>]*>(.*?)</h\1>", re.IGNORECASE | re.DOTALL)
-_BLOCK_END_RE = re.compile(r"</(?:p|div|li|tr|blockquote|section|article|main|header)>|<br\s*/?>", re.IGNORECASE)
-_TAG_RE = re.compile(r"<[^>]+>")
-_MULTI_NL_RE = re.compile(r"\n{3,}")
-_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
-
 
 def extract_readable_text(raw: str, content_type: str = "text/html") -> tuple[str, str]:
     """Extract (title, clean_text) from HTML or plain text."""
+    title, text, _ = extract_readable_with_meta(raw, content_type=content_type)
+    return title, text
+
+
+def extract_readable_with_meta(raw: str, content_type: str = "text/html") -> tuple[str, str, int]:
+    """Extract (title, clean_text, removed_hidden_count) from HTML or plain text."""
     ct = (content_type or "").split(";", 1)[0].strip().lower()
     if ct in ("text/plain", "application/json", "application/xml", "text/xml"):
-        return "", raw.strip()
-
-    title_match = _TITLE_RE.search(raw)
-    title = html.unescape(_TAG_RE.sub("", title_match.group(1))).strip() if title_match else ""
-
-    cleaned = _STRIP_BLOCKS_RE.sub(" ", raw)
-
-    def _heading_repl(m: re.Match[str]) -> str:
-        level = int(m.group(1))
-        inner = html.unescape(_TAG_RE.sub("", m.group(2))).strip()
-        return f"\n{'#' * level} {inner}\n" if inner else "\n"
-
-    cleaned = _HEADING_RE.sub(_heading_repl, cleaned)
-    cleaned = _BLOCK_END_RE.sub("\n", cleaned)
-    cleaned = _TAG_RE.sub(" ", cleaned)
-    cleaned = html.unescape(cleaned)
-    lines = [_MULTI_SPACE_RE.sub(" ", line).strip() for line in cleaned.splitlines()]
-    text = "\n".join(line for line in lines if line)
-    text = _MULTI_NL_RE.sub("\n\n", text).strip()
-    return title, text
+        return "", sanitize_text(raw).strip(), 0
+    res = sanitize_html(raw)
+    return res["title"], res["text"], int(res["removed_hidden"])
 
 
 class WebPageCache:
@@ -167,7 +146,7 @@ def fetch_page(
             return f"Blocked by offline mode: {e}"
 
     try:
-        resp = egress.get(
+        resp = egress.safe_get(
             target,
             purpose="fetch_page",
             timeout=timeout,
@@ -229,10 +208,13 @@ def fetch_page(
     finally:
         resp.close()
 
-    title, text = extract_readable_text(raw_text, content_type=ct)
+    title, text, removed_hidden = extract_readable_with_meta(raw_text, content_type=ct)
     if truncated:
         text = text[: max_bytes - 256] + "\n\n[truncated at size cap]"
     now = time.time()
     if cache is not None:
         cache.put(target, title, text, ct, fetched_at=now)
-    return _format_page(target, title, text, now, cached_offline=False)
+    formatted = _format_page(target, title, text, now, cached_offline=False)
+    if removed_hidden > 0:
+        formatted = f"[{removed_hidden} hidden elements removed]\n" + formatted
+    return formatted

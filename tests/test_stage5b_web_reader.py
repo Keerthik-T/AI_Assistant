@@ -67,6 +67,7 @@ def test_stage5b_fetch_page_real_daemon_taint_and_offline_cache(tmp_path, monkey
     cfg["llm"]["ollama"]["host"] = ollama_host
     cfg["llm"]["model"] = "gemma4:e2b"
     cfg["network"]["mode"] = "online"
+    cfg["network"]["trusted_hosts"] = ["127.0.0.1"]
 
     runtime = CoreRuntime(cfg=cfg, data_root=tmp_path)
     daemon = DaemonServer(runtime=runtime, host="127.0.0.1", port=0, data_root=tmp_path).start()
@@ -115,6 +116,7 @@ def test_stage5b_fetch_page_real_daemon_taint_and_offline_cache(tmp_path, monkey
         # 2. Switch to offline mode: cached /article must still be readable with zero network connects
         cfg["network"]["mode"] = "offline"
         sess.tools.egress_gate.mode = "offline"
+        sess.tools.egress_gate.trusted_hosts = []
         web_srv.shutdown()
         web_srv.server_close()
 

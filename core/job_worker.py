@@ -40,14 +40,14 @@ def execute_job(store: JobStore, job_id: str) -> int:
             return 0
 
         if kind == "research":
-            from config_loader import load_config
+            from config_loader import get_config
             from core.egress import EgressGate
             from core.research import ResearchStore
             from core.user_context import UserContext
 
             user_id = str(job.get("user_id") or "default")
             ctx = UserContext(user_id, base_dir=store.db_path.parent)
-            cfg = load_config()
+            cfg = get_config()
             gate = EgressGate.from_config(cfg)
             r_store = ResearchStore(ctx.root)
             try:
@@ -57,6 +57,14 @@ def execute_job(store: JobStore, job_id: str) -> int:
                 meta = r_store.run_research(topic, sources, budgets=budgets, egress=gate)
             finally:
                 r_store.close()
+            if meta.get("status") == "skipped_offline":
+                store.update_state(
+                    job_id,
+                    "skipped_offline",
+                    append_log=f"Research '{meta['topic']}' skipped_offline (network.mode=offline).",
+                    pid=0,
+                )
+                return 0
             store.update_state(
                 job_id,
                 "succeeded",
@@ -66,7 +74,7 @@ def execute_job(store: JobStore, job_id: str) -> int:
             return 0
 
         if kind == "mail_sync":
-            from config_loader import load_config
+            from config_loader import get_config
             from core.egress import EgressGate
             from core.mail_calendar import MailCalendarStore
             from core.unified_index import UnifiedIndex
@@ -74,7 +82,7 @@ def execute_job(store: JobStore, job_id: str) -> int:
 
             user_id = str(job.get("user_id") or "default")
             ctx = UserContext(user_id, base_dir=store.db_path.parent)
-            cfg = load_config()
+            cfg = get_config()
             gate = EgressGate.from_config(cfg)
             mc_store = MailCalendarStore(ctx.root, user_id=user_id)
             idx = UnifiedIndex(ctx.root)
@@ -89,7 +97,13 @@ def execute_job(store: JobStore, job_id: str) -> int:
                         port=int(params.get("port", 993)),
                         username=username,
                         use_ssl=bool(params.get("use_ssl", True)),
+                        starttls=bool(params.get("starttls", False)),
+                        allow_insecure=bool(params.get("allow_insecure", False)),
                         folder=str(params.get("folder", "INBOX")),
+                        folder_allowlist=params.get("folder_allowlist"),
+                        batch_size=int(params.get("batch_size", 20)),
+                        batch_delay=float(params.get("batch_delay", 0.0)),
+                        max_messages_per_run=int(params.get("max_messages_per_run", 50)),
                         egress=gate,
                         unified_index=idx,
                     )

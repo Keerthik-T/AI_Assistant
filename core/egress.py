@@ -2,14 +2,34 @@
 
 import ipaddress
 import logging
+import socket
 from typing import Any, Callable, Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse, urlunparse
 
 import requests
 
 logger = logging.getLogger("furinaos")
 
 VALID_NETWORK_MODES = frozenset({"offline", "online", "auto"})
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_WEB_FETCH_PURPOSES = frozenset({"fetch_page", "research", "calendar_sync"})
+
+
+def _is_disallowed_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    if (
+        ip_obj.is_loopback
+        or ip_obj.is_private
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+        or ip_obj.is_reserved
+    ):
+        return True
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NET:
+        return True
+    return False
 
 
 class EgressBlockedError(PermissionError):
@@ -116,7 +136,9 @@ class EgressGate:
 
     def is_online_allowed(self, purpose: str = "", url: str = "") -> bool:
         if self.mode == "offline":
-            if url and (is_loopback_url(url) or is_trusted_host(url, self.trusted_hosts)):
+            if url and is_trusted_host(url, self.trusted_hosts):
+                return True
+            if url and is_loopback_url(url) and purpose not in _WEB_FETCH_PURPOSES:
                 return True
             logger.warning(
                 "Egress denied in offline mode: purpose=%s url=%s",
@@ -125,6 +147,94 @@ class EgressGate:
             )
             return False
         return True
+
+    def _resolve_and_validate_url(self, url: str) -> tuple[str, str, int, str]:
+        parsed = urlparse(url)
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in ("http", "https") or not parsed.hostname:
+            raise EgressBlockedError(f"Blocked invalid or unsupported URL scheme: {url!r}")
+        orig_host = parsed.hostname.strip()
+        port = parsed.port or (443 if scheme == "https" else 80)
+
+        if is_trusted_host(url, self.trusted_hosts):
+            return orig_host, orig_host, port, scheme
+
+        # Check IP literal first before DNS resolution
+        try:
+            lit_ip = ipaddress.ip_address(orig_host.strip("[]"))
+            if _is_disallowed_ip(lit_ip):
+                raise EgressBlockedError(f"SSRF blocked disallowed IP address: {orig_host}")
+            return str(lit_ip), orig_host, port, scheme
+        except ValueError:
+            pass
+
+        try:
+            infos = socket.getaddrinfo(orig_host, port, type=socket.SOCK_STREAM)
+        except OSError as e:
+            raise EgressBlockedError(f"DNS resolution failed for {orig_host!r}: {e}") from e
+        if not infos:
+            raise EgressBlockedError(f"DNS resolution returned no addresses for {orig_host!r}")
+
+        validated_ip = None
+        for _fam, _stype, _proto, _canon, sockaddr in infos:
+            ip_str = sockaddr[0].split("%", 1)[0]
+            try:
+                ip_obj = ipaddress.ip_address(ip_str)
+            except ValueError as e:
+                raise EgressBlockedError(f"Invalid resolved IP {ip_str!r} for {orig_host!r}") from e
+            if _is_disallowed_ip(ip_obj):
+                raise EgressBlockedError(
+                    f"SSRF blocked {orig_host!r} resolving to disallowed IP {ip_str}"
+                )
+            if validated_ip is None:
+                validated_ip = ip_str
+        return validated_ip or orig_host, orig_host, port, scheme
+
+    def safe_get(
+        self,
+        url: str,
+        purpose: str = "fetch_page",
+        max_redirects: int = 5,
+        **kwargs: Any,
+    ) -> requests.Response:
+        """Fetch URL with SSRF DNS/IP validation, manual redirect checks, and IP pinning."""
+        current_url = (url or "").strip()
+        user_headers = dict(kwargs.pop("headers", None) or {})
+        kwargs.pop("allow_redirects", None)
+
+        for _hop in range(max_redirects + 1):
+            if self.mode == "offline" and not is_trusted_host(current_url, self.trusted_hosts):
+                raise EgressBlockedError(
+                    f"Outbound web fetch blocked by network.mode=offline ({current_url})."
+                )
+            validated_ip, orig_host, port, scheme = self._resolve_and_validate_url(current_url)
+            parsed = urlparse(current_url)
+            req_headers = dict(user_headers)
+            if scheme == "http" and validated_ip != orig_host:
+                host_hdr = f"{orig_host}:{parsed.port}" if parsed.port else orig_host
+                req_headers.setdefault("Host", host_hdr)
+                ip_netloc = f"[{validated_ip}]" if ":" in validated_ip else validated_ip
+                if parsed.port:
+                    ip_netloc = f"{ip_netloc}:{parsed.port}"
+                connect_url = urlunparse(parsed._replace(netloc=ip_netloc))
+            else:
+                connect_url = current_url
+
+            resp = requests.request(
+                "GET",
+                connect_url,
+                allow_redirects=False,
+                headers=req_headers,
+                **kwargs,
+            )
+            if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
+                next_url = urljoin(current_url, resp.headers["Location"])
+                resp.close()
+                current_url = next_url
+                continue
+            return resp
+
+        raise EgressBlockedError(f"Blocked after exceeding {max_redirects} redirects from {url!r}")
 
     def check(self, purpose: str = "", url: str = "") -> None:
         if not self.is_online_allowed(purpose=purpose, url=url):

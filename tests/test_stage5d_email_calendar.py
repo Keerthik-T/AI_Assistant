@@ -47,6 +47,18 @@ def _start_fake_imap_server(messages: list[bytes]):
                         conn.sendall(
                             f"* {len(messages)} EXISTS\r\n* 0 RECENT\r\n{tag} OK [READ-ONLY] SELECT completed\r\n".encode()
                         )
+                    elif cmd == "UID":
+                        sub_parts = (parts[2] if len(parts) > 2 else "").split(" ", 2)
+                        sub = sub_parts[0].upper()
+                        if sub == "SEARCH":
+                            uids = " ".join(str(i + 1) for i in range(len(messages)))
+                            conn.sendall(f"* SEARCH {uids}\r\n{tag} OK UID SEARCH completed\r\n".encode())
+                        elif sub == "FETCH":
+                            idx = int(sub_parts[1].split(":")[0])
+                            if 1 <= idx <= len(messages):
+                                raw = messages[idx - 1]
+                                conn.sendall(f"* {idx} FETCH (UID {idx} FLAGS () BODY[] {{{len(raw)}}}\r\n".encode() + raw + b")\r\n")
+                            conn.sendall(f"{tag} OK UID FETCH completed\r\n".encode())
                     elif cmd == "SEARCH":
                         ids = " ".join(str(i + 1) for i in range(len(messages)))
                         conn.sendall(f"* SEARCH {ids}\r\n{tag} OK SEARCH completed\r\n".encode())
@@ -146,6 +158,13 @@ def test_stage5d_imap_ics_sync_keyring_hostile_email_and_offline_summary(tmp_pat
     cfg["llm"]["ollama"]["host"] = ollama_host
     cfg["llm"]["model"] = "gemma4:e2b"
     cfg["network"]["mode"] = "online"
+    cfg["network"]["trusted_hosts"] = ["127.0.0.1"]
+
+    import yaml
+
+    cfg_path = tmp_path / "cfg_5d.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    monkeypatch.setenv("FURINAOS_CONFIG", str(cfg_path))
 
     asked = []
 
@@ -173,6 +192,7 @@ def test_stage5d_imap_ics_sync_keyring_hostile_email_and_offline_summary(tmp_pat
                     "port": imap_port,
                     "username": "alice@example.com",
                     "use_ssl": False,
+                    "allow_insecure": True,
                     "ics_url": ics_url,
                 },
                 "grants": ["risk:safe", "net:allow"],
@@ -239,7 +259,7 @@ def test_stage5d_imap_ics_sync_keyring_hostile_email_and_offline_summary(tmp_pat
             {"to": "bob@example.com", "subject": "Re: Status", "body": "Draft body full text."},
             origin="user",
         )
-        assert "Drafts" in draft_out
+        assert "Drafts" in draft_out or "local draft only" in draft_out
         assert any("Draft body full text." in msg for _, msg in asked)
 
         # 4. Offline test: summarize unread mail from this week with zero non-loopback connects

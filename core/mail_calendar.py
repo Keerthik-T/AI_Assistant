@@ -8,14 +8,21 @@ from email import policy as email_policy
 from email.utils import parseaddr, parsedate_to_datetime
 import imaplib
 import json
+import logging
 from pathlib import Path
+import re
 import sqlite3
+import ssl
 import threading
 import time
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from core.egress import EgressGate
-from core.web_reader import extract_readable_text
+from core.sanitize import sanitize_text
+from core.web_reader import extract_readable_text, extract_readable_with_meta
+
+logger = logging.getLogger("furinaos")
+_DOMAIN_IN_NAME_RE = re.compile(r"([A-Za-z0-9-]+\.[A-Za-z]{2,})")
 
 _KEYRING_SERVICE = "furinaos.mail"
 
@@ -99,7 +106,23 @@ class MailCalendarStore:
                     received_at REAL NOT NULL,
                     unread INTEGER NOT NULL,
                     data_class TEXT NOT NULL,
-                    folder TEXT NOT NULL
+                    folder TEXT NOT NULL,
+                    auth_results TEXT NOT NULL DEFAULT '',
+                    spoof_warning TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
+            for col in ("auth_results", "spoof_warning"):
+                try:
+                    self._conn.execute(f"ALTER TABLE mail_messages ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+                except sqlite3.OperationalError:
+                    pass
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS imap_sync_state (
+                    folder TEXT PRIMARY KEY,
+                    uidvalidity TEXT NOT NULL,
+                    last_uid INTEGER NOT NULL
                 )
                 """
             )
@@ -144,6 +167,18 @@ class MailCalendarStore:
             )
             self._conn.commit()
 
+    @staticmethod
+    def _check_spoof(raw_from: str) -> str:
+        name, addr = parseaddr(raw_from or "")
+        addr_domain = addr.split("@", 1)[1].lower() if "@" in addr else ""
+        if not name or not addr_domain:
+            return ""
+        for m in _DOMAIN_IN_NAME_RE.findall(name):
+            dom = m.lower()
+            if dom != addr_domain and not addr_domain.endswith("." + dom):
+                return f"Display-name domain '{dom}' differs from sender domain '{addr_domain}'"
+        return ""
+
     def ingest_raw_email(self, raw_bytes: bytes, folder: str = "INBOX", unread: bool = True) -> dict[str, Any]:
         msg = email.message_from_bytes(raw_bytes, policy=email_policy.default)
         mid = str(msg.get("Message-ID") or f"<local-{int(time.time() * 1000)}>").strip()
@@ -151,6 +186,8 @@ class MailCalendarStore:
         sender = str(msg.get("From") or "").strip()
         recipient = str(msg.get("To") or "").strip()
         subject = str(msg.get("Subject") or "(no subject)").strip()
+        auth_results = str(msg.get("Authentication-Results") or "").strip()
+        spoof_warning = self._check_spoof(sender)
 
         date_hdr = msg.get("Date")
         received_at = time.time()
@@ -188,9 +225,11 @@ class MailCalendarStore:
                 plain_parts.append(content)
 
         if plain_parts:
-            body_text = "\n".join(plain_parts).strip()
+            body_text = sanitize_text("\n".join(plain_parts)).strip()
         elif html_parts:
-            _, body_text = extract_readable_text("\n".join(html_parts), content_type="text/html")
+            _, body_text, removed_hidden = extract_readable_with_meta("\n".join(html_parts), content_type="text/html")
+            if removed_hidden > 0:
+                body_text = f"[{removed_hidden} hidden elements removed]\n" + body_text
         else:
             body_text = ""
 
@@ -199,12 +238,16 @@ class MailCalendarStore:
                 """
                 INSERT INTO mail_messages (
                     message_id, thread_id, sender, recipient, subject, body_text,
-                    attachments_json, received_at, unread, data_class, folder
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_only', ?)
+                    attachments_json, received_at, unread, data_class, folder,
+                    auth_results, spoof_warning
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'local_only', ?, ?, ?)
                 ON CONFLICT(message_id) DO UPDATE SET
                     subject=excluded.subject,
                     body_text=excluded.body_text,
-                    attachments_json=excluded.attachments_json
+                    attachments_json=excluded.attachments_json,
+                    unread=excluded.unread,
+                    auth_results=excluded.auth_results,
+                    spoof_warning=excluded.spoof_warning
                 """,
                 (
                     mid,
@@ -217,6 +260,8 @@ class MailCalendarStore:
                     received_at,
                     1 if unread else 0,
                     folder,
+                    auth_results,
+                    spoof_warning,
                 ),
             )
             self._conn.commit()
@@ -229,7 +274,49 @@ class MailCalendarStore:
             "subject": subject,
             "body_text": body_text,
             "received_at": received_at,
+            "unread": 1 if unread else 0,
+            "auth_results": auth_results,
+            "spoof_warning": spoof_warning,
         }
+
+    def _connect_imap(
+        self,
+        host: str,
+        port: int,
+        *,
+        use_ssl: bool = True,
+        starttls: bool = False,
+        allow_insecure: bool = False,
+    ) -> imaplib.IMAP4:
+        if not use_ssl and not starttls and not allow_insecure:
+            raise PermissionError(
+                "Plaintext IMAP connection refused by default; use SSL/STARTTLS or set allow_insecure=True."
+            )
+        if use_ssl:
+            ctx = ssl.create_default_context()
+            return imaplib.IMAP4_SSL(host, port, ssl_context=ctx)
+        client = imaplib.IMAP4(host, port)
+        if starttls:
+            ctx = ssl.create_default_context()
+            client.starttls(ssl_context=ctx)
+        elif allow_insecure:
+            logger.warning("Insecure plaintext IMAP enabled for %s:%s", host, port)
+            try:
+                from core.audit import AuditLogger
+
+                AuditLogger(self.user_root).record(
+                    turn_id="",
+                    origin="job",
+                    tool="imap_sync_insecure",
+                    args={"host": host, "port": port},
+                    tainted=False,
+                    decision="ALLOW",
+                    approver="config",
+                    result_summary="Plaintext IMAP allowed via allow_insecure=True",
+                )
+            except Exception:
+                pass
+        return client
 
     def sync_imap(
         self,
@@ -238,44 +325,97 @@ class MailCalendarStore:
         username: str,
         *,
         use_ssl: bool = True,
+        starttls: bool = False,
+        allow_insecure: bool = False,
         folder: str = "INBOX",
+        folder_allowlist: Optional[Iterable[str]] = None,
+        batch_size: int = 20,
+        batch_delay: float = 0.0,
+        max_messages_per_run: int = 50,
         egress: Optional[EgressGate] = None,
         unified_index: Any = None,
-        limit: int = 50,
+        limit: Optional[int] = None,
     ) -> int:
+        allowed_folders = list(folder_allowlist) if folder_allowlist is not None else ["INBOX"]
+        if folder not in allowed_folders:
+            raise PermissionError(f"IMAP folder '{folder}' not in folder_allowlist {allowed_folders}.")
         gate = egress or EgressGate()
         gate.check(purpose="imap_sync", url=f"imap://{host}:{port}")
         secret = get_mail_credential(self.user_id, username)
         if not secret:
             raise ValueError(f"No keyring credential stored for {self.user_id}:{username}")
 
-        client = imaplib.IMAP4_SSL(host, port) if use_ssl else imaplib.IMAP4(host, port)
+        cap = int(limit if limit is not None else max_messages_per_run)
+        client = self._connect_imap(
+            host,
+            port,
+            use_ssl=use_ssl,
+            starttls=starttls,
+            allow_insecure=allow_insecure,
+        )
         synced = 0
         try:
             client.login(username, secret)
             client.select(folder, readonly=True)
-            typ, data = client.search(None, "ALL")
+            uv_typ, uv_data = client.response("UIDVALIDITY")
+            uidvalidity = str(uv_data[0].decode() if uv_data and isinstance(uv_data[0], bytes) else (uv_data[0] if uv_data else ""))
+
+            with self._lock:
+                st_row = self._conn.execute(
+                    "SELECT uidvalidity, last_uid FROM imap_sync_state WHERE folder = ?",
+                    (folder,),
+                ).fetchone()
+            prev_uv = st_row["uidvalidity"] if st_row is not None else ""
+            last_uid = int(st_row["last_uid"]) if (st_row is not None and prev_uv == uidvalidity) else 0
+
+            typ, data = client.uid("SEARCH", None, "ALL")
             if typ != "OK" or not data or not data[0]:
                 return 0
-            msg_nums = data[0].split()[-limit:]
-            for num in msg_nums:
-                ftyp, fdata = client.fetch(num, "(RFC822)")
-                if ftyp != "OK" or not fdata:
-                    continue
-                for item in fdata:
-                    if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], (bytes, bytearray)):
-                        rec = self.ingest_raw_email(bytes(item[1]), folder=folder, unread=True)
-                        synced += 1
-                        if unified_index is not None:
-                            unified_index.upsert(
-                                f"mail:{rec['message_id']}",
-                                source="mail",
-                                uri=f"mail://{rec['message_id']}",
-                                title=rec["subject"],
-                                body=f"From: {rec['sender']}\n{rec['body_text']}",
-                                fetched_at=rec["received_at"],
-                                trust="untrusted",
-                            )
+            all_uids = [int(u) for u in data[0].split() if u.isdigit()]
+            new_uids = [u for u in all_uids if u > last_uid][-cap:]
+            if not new_uids:
+                return 0
+
+            max_seen_uid = last_uid
+            bsize = max(1, int(batch_size))
+            for i in range(0, len(new_uids), bsize):
+                batch = new_uids[i : i + bsize]
+                for uid in batch:
+                    ftyp, fdata = client.uid("FETCH", str(uid), "(FLAGS BODY.PEEK[])")
+                    if ftyp != "OK" or not fdata:
+                        continue
+                    for item in fdata:
+                        if isinstance(item, tuple) and len(item) >= 2 and isinstance(item[1], (bytes, bytearray)):
+                            meta_str = item[0].decode("utf-8", errors="ignore") if isinstance(item[0], bytes) else str(item[0])
+                            unread = "\\seen" not in meta_str.lower()
+                            rec = self.ingest_raw_email(bytes(item[1]), folder=folder, unread=unread)
+                            synced += 1
+                            max_seen_uid = max(max_seen_uid, uid)
+                            if unified_index is not None:
+                                unified_index.upsert(
+                                    f"mail:{rec['message_id']}",
+                                    source="mail",
+                                    uri=f"mail://{rec['message_id']}",
+                                    title=rec["subject"],
+                                    body=f"From: {rec['sender']}\n{rec['body_text']}",
+                                    fetched_at=rec["received_at"],
+                                    trust="untrusted",
+                                )
+                if batch_delay > 0 and i + bsize < len(new_uids):
+                    time.sleep(float(batch_delay))
+
+            with self._lock:
+                self._conn.execute(
+                    """
+                    INSERT INTO imap_sync_state (folder, uidvalidity, last_uid)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(folder) DO UPDATE SET
+                        uidvalidity=excluded.uidvalidity,
+                        last_uid=excluded.last_uid
+                    """,
+                    (folder, uidvalidity, max_seen_uid),
+                )
+                self._conn.commit()
         finally:
             try:
                 client.logout()
@@ -283,9 +423,68 @@ class MailCalendarStore:
                 pass
         return synced
 
+    def save_draft_imap(
+        self,
+        *,
+        to: str,
+        subject: str,
+        body: str,
+        host: str = "",
+        port: int = 993,
+        username: str = "",
+        use_ssl: bool = True,
+        starttls: bool = False,
+        allow_insecure: bool = False,
+        drafts_folder: str = "Drafts",
+        egress: Optional[EgressGate] = None,
+    ) -> tuple[str, str]:
+        did = self.save_draft(to, subject, body)
+        if not host or not username:
+            return did, f"Saved draft {did} (local draft only; not sent)."
+        try:
+            gate = egress or EgressGate()
+            gate.check(purpose="imap_draft", url=f"imap://{host}:{port}")
+            secret = get_mail_credential(self.user_id, username)
+            if not secret:
+                return did, f"Saved draft {did} (local draft only; missing keyring credential)."
+            client = self._connect_imap(
+                host,
+                port,
+                use_ssl=use_ssl,
+                starttls=starttls,
+                allow_insecure=allow_insecure,
+            )
+            try:
+                client.login(username, secret)
+                target_folder = drafts_folder
+                ltyp, ldata = client.list("", "*")
+                if ltyp == "OK" and ldata:
+                    for raw_box in ldata:
+                        line = raw_box.decode("utf-8", errors="ignore") if isinstance(raw_box, bytes) else str(raw_box)
+                        if "\\drafts" in line.lower():
+                            parts = line.split('"')
+                            if len(parts) >= 2:
+                                target_folder = parts[-2]
+                                break
+                raw_msg = (
+                    f"From: {username}\r\nTo: {to}\r\nSubject: {subject}\r\n"
+                    f"Message-ID: {did}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}"
+                ).encode("utf-8")
+                atyp, _ = client.append(target_folder, "\\Draft", None, raw_msg)
+                if atyp != "OK":
+                    return did, f"Saved draft {did} (local draft only; server rejected APPEND)."
+                return did, f"Saved draft {did} to IMAP folder '{target_folder}' (not sent)."
+            finally:
+                try:
+                    client.logout()
+                except Exception:
+                    pass
+        except Exception:
+            return did, f"Saved draft {did} (local draft only; not sent)."
+
     def sync_ics(self, ics_url: str, *, egress: Optional[EgressGate] = None) -> int:
         gate = egress or EgressGate()
-        resp = gate.get(ics_url, purpose="calendar_sync", timeout=10.0)
+        resp = gate.safe_get(ics_url, purpose="calendar_sync", timeout=10.0)
         resp.raise_for_status()
         return self.ingest_ics_text(resp.text)
 

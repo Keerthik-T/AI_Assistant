@@ -74,6 +74,8 @@ def main(argv: list[str] | None = None) -> int:
     undo_p.add_argument("undo_id")
     undo_p.add_argument("--user", default="default")
 
+    sub.add_parser("doctor", help="Diagnose sandbox, network, model context, and component health")
+
     args = parser.parse_args(argv)
     if args.command == "fetch-models":
         from config_loader import get_config
@@ -134,6 +136,35 @@ def main(argv: list[str] | None = None) -> int:
 
         restored = UndoStore(UserContext(args.user).root).restore(args.undo_id)
         print(f"Restored {restored}")
+        return 0
+
+    if args.command == "doctor":
+        from config_loader import get_config
+        from core.sandbox import probe_sandbox_capabilities
+
+        cfg = get_config()
+        sb = cfg.get("sandbox") or {}
+        sb_backend = str(sb.get("backend", "native"))
+        sb_mode = str(sb.get("mode", "strict"))
+        net_ok, fs_ok = probe_sandbox_capabilities(backend=sb_backend)
+        net_cfg = cfg.get("network") or {}
+        net_mode = str(net_cfg.get("mode", "auto"))
+        trusted = list(net_cfg.get("trusted_hosts") or [])
+        emb_prov = str((cfg.get("embeddings") or {}).get("provider", "auto"))
+        num_ctx = int(((cfg.get("llm") or {}).get("ollama") or {}).get("num_ctx", 4096))
+        max_steps = int((cfg.get("agent") or {}).get("max_agent_steps", 5))
+
+        print(f"Sandbox: backend={sb_backend} mode={sb_mode} net_enforced={net_ok} fs_confined={fs_ok}")
+        print(f"Network: mode={net_mode} trusted_hosts={trusted}")
+        print(f"Embeddings: provider={emb_prov}")
+        print(f"Model limits: num_ctx={num_ctx} max_agent_steps={max_steps}")
+        if num_ctx <= 4096 or max_steps <= 5:
+            print("Capability notice: num_ctx<=4096 or max_agent_steps<=5 may limit multi-step tasks.")
+        blocking = sb_mode == "strict" and not (net_ok and fs_ok)
+        if blocking:
+            print("BLOCKING: sandbox.mode=strict cannot enforce full isolation on this host.")
+            return 1
+        print("Doctor status: OK")
         return 0
 
     if args.command == "job":

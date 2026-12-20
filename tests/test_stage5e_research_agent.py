@@ -52,6 +52,13 @@ def test_stage5e_research_job_digest_age_offline_and_taint_gate(tmp_path, monkey
     cfg["llm"]["ollama"]["host"] = ollama_host
     cfg["llm"]["model"] = "gemma4:e2b"
     cfg["network"]["mode"] = "online"
+    cfg["network"]["trusted_hosts"] = ["127.0.0.1"]
+
+    import yaml
+
+    cfg_path = tmp_path / "cfg_5e.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    monkeypatch.setenv("FURINAOS_CONFIG", str(cfg_path))
 
     runtime = CoreRuntime(cfg=cfg, confirm_callback=lambda t, m: True, data_root=tmp_path)
     daemon = DaemonServer(runtime=runtime, host="127.0.0.1", port=0, data_root=tmp_path).start()
