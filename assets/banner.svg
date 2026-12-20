@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 240" width="960" height="240" role="img" aria-label="FurinaOS local-first AI companion platform banner">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="55%" stop-color="#13223e"/>
+      <stop offset="100%" stop-color="#1b3a6b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <style>
+      .pulse-ring {
+        transform-origin: 150px 120px;
+        animation: pulseRing 3.6s ease-in-out infinite;
+      }
+      .wave-bar {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: waveBar 1.8s ease-in-out infinite;
+      }
+      .wave-bar:nth-child(2) { animation-delay: 0.2s; }
+      .wave-bar:nth-child(3) { animation-delay: 0.4s; }
+      .wave-bar:nth-child(4) { animation-delay: 0.6s; }
+      .wave-bar:nth-child(5) { animation-delay: 0.8s; }
+      @keyframes pulseRing {
+        0%, 100% { opacity: 0.45; transform: scale(0.96); }
+        50% { opacity: 0.9; transform: scale(1.04); }
+      }
+      @keyframes waveBar {
+        0%, 100% { transform: scaleY(0.55); opacity: 0.7; }
+        50% { transform: scaleY(1.1); opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .pulse-ring, .wave-bar { animation: none !important; }
+      }
+    </style>
+  </defs>
+
+  <rect width="960" height="240" rx="16" fill="url(#bg)"/>
+  <circle cx="860" cy="40" r="120" fill="#3b82f6" opacity="0.08"/>
+  <circle cx="150" cy="120" r="76" fill="none" stroke="#38bdf8" stroke-width="2" class="pulse-ring"/>
+  <circle cx="150" cy="120" r="56" fill="#0f1b33" stroke="url(#accent)" stroke-width="2.5"/>
+
+  <g fill="url(#accent)">
+    <rect class="wave-bar" x="122" y="102" width="7" height="36" rx="3.5"/>
+    <rect class="wave-bar" x="134" y="90" width="7" height="60" rx="3.5"/>
+    <rect class="wave-bar" x="146" y="82" width="7" height="76" rx="3.5"/>
+    <rect class="wave-bar" x="158" y="92" width="7" height="56" rx="3.5"/>
+    <rect class="wave-bar" x="170" y="104" width="7" height="32" rx="3.5"/>
+  </g>
+
+  <text x="255" y="105" fill="#f8fafc" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="48" font-weight="700" letter-spacing="0.5">FurinaOS</text>
+  <text x="255" y="142" fill="#bfdbfe" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="20">Local-first, policy-gated personal AI companion platform</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#e0f2fe">
+    <rect x="255" y="166" width="124" height="26" rx="13" fill="#1e3a8a" stroke="#60a5fa" stroke-width="1"/>
+    <text x="317" y="183" text-anchor="middle">Local-first</text>
+    <rect x="391" y="166" width="136" height="26" rx="13" fill="#1e3a8a" stroke="#60a5fa" stroke-width="1"/>
+    <text x="459" y="183" text-anchor="middle">Taint + Policy</text>
+    <rect x="539" y="166" width="144" height="26" rx="13" fill="#1e3a8a" stroke="#60a5fa" stroke-width="1"/>
+    <text x="611" y="183" text-anchor="middle">Audit + Undo</text>
+  </g>
+</svg>

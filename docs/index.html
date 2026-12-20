@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FurinaOS — Local-First Personal AI Companion Platform</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-alt: #f1f5f9;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --accent: #2563eb;
+      --accent-soft: #dbeafe;
+      --ok-bg: #dcfce7;
+      --ok-fg: #166534;
+      --partial-bg: #fef3c7;
+      --partial-fg: #92400e;
+      --plan-bg: #e2e8f0;
+      --plan-fg: #334155;
+      --code-bg: #0f172a;
+      --code-fg: #e2e8f0;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #090e1a;
+        --surface: #111827;
+        --surface-alt: #1e293b;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #334155;
+        --accent: #60a5fa;
+        --accent-soft: #1e3a8a;
+        --ok-bg: #14532d;
+        --ok-fg: #bbf7d0;
+        --partial-bg: #78350f;
+        --partial-fg: #fde68a;
+        --plan-bg: #1e293b;
+        --plan-fg: #cbd5e1;
+        --code-bg: #020617;
+        --code-fg: #e2e8f0;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .container { max-width: 960px; margin: 0 auto; padding: 1.25rem; }
+    header.hero {
+      background: linear-gradient(135deg, #0b1220, #172554);
+      color: #f8fafc;
+      border-radius: 14px;
+      padding: 1.75rem;
+      margin-bottom: 1.25rem;
+    }
+    header.hero h1 { margin: 0 0 0.4rem; font-size: 2rem; }
+    header.hero p { margin: 0; color: #bfdbfe; }
+    blockquote.persona {
+      margin: 1rem 0 0;
+      padding: 0.75rem 1rem;
+      border-left: 4px solid #38bdf8;
+      background: rgba(15, 23, 42, 0.55);
+      border-radius: 0 8px 8px 0;
+      color: #e0f2fe;
+      font-style: italic;
+    }
+    nav.tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+    button.tab-btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.5rem 0.9rem;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.tab-btn[aria-selected="true"] {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    section.panel {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+    }
+    section.panel.active { display: block; }
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+      align-items: center;
+    }
+    .filter-btn {
+      background: var(--surface-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.3rem 0.8rem;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    .filter-btn.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+    th, td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid var(--border); }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .badge.implemented { background: var(--ok-bg); color: var(--ok-fg); }
+    .badge.partial { background: var(--partial-bg); color: var(--partial-fg); }
+    .badge.planned { background: var(--plan-bg); color: var(--plan-fg); }
+    .code-wrap {
+      position: relative;
+      margin: 0.75rem 0;
+    }
+    pre {
+      margin: 0;
+      padding: 0.9rem 4.5rem 0.9rem 0.9rem;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 0.88rem;
+    }
+    button.copy-btn {
+      position: absolute;
+      top: 0.5rem;
+      right: 0.5rem;
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 6px;
+      padding: 0.25rem 0.55rem;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    details {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem 0.9rem;
+      margin-bottom: 0.65rem;
+      background: var(--surface-alt);
+    }
+    summary { cursor: pointer; font-weight: 600; }
+    input[type="search"] {
+      width: 100%;
+      padding: 0.55rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.95rem;
+      margin-bottom: 0.85rem;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="hero">
+      <h1>FurinaOS</h1>
+      <p>Local-first, policy-gated personal AI companion platform. Lady Furina is the default persona.</p>
+      <blockquote class="persona">
+        "Welcome to my grand stage! Every line I speak is backed by a strict tribunal of permissions, sandboxes, and hash-chained receipts."
+      </blockquote>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="FurinaOS documentation sections">
+      <button class="tab-btn" role="tab" aria-selected="true" aria-controls="tab-overview" id="btn-overview">Overview</button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-status" id="btn-status">Status Matrix</button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-quickstart" id="btn-quickstart">Quick Start</button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-safety" id="btn-safety">Safety</button>
+      <button class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-faq" id="btn-faq">FAQ</button>
+    </nav>
+
+    <section class="panel active" role="tabpanel" id="tab-overview" aria-labelledby="btn-overview">
+      <h2>What is FurinaOS?</h2>
+      <p>FurinaOS separates personality from privilege: persona packs customize voice and tone, while an outside-the-LLM policy engine gates every tool call, taints turns on untrusted data, isolates background jobs, and records every decision in a SHA-256 hash-chained audit log with pre-mutation undo.</p>
+      <h3>Run the Test Suite</h3>
+      <div class="code-wrap">
+        <pre><code>pytest -q</code></pre>
+        <button class="copy-btn" type="button" aria-label="Copy pytest command">Copy</button>
+      </div>
+    </section>
+
+    <section class="panel" role="tabpanel" id="tab-status" aria-labelledby="btn-status">
+      <h2>Capability Status Board</h2>
+      <div class="filter-bar" role="group" aria-label="Filter capabilities by status">
+        <span>Filter:</span>
+        <button class="filter-btn active" data-filter="all" type="button">All</button>
+        <button class="filter-btn" data-filter="implemented" type="button">implemented</button>
+        <button class="filter-btn" data-filter="partially implemented" type="button">partially implemented</button>
+        <button class="filter-btn" data-filter="planned" type="button">planned</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Capability</th><th>Status</th><th>Verified on</th></tr>
+        </thead>
+        <tbody id="status-body">
+          <tr data-status="implemented"><td>Core daemon &amp; per-user token auth (WP1)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Memory continuity &amp; safe re-embedding (WP2)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Single unified runtime &amp; streaming (WP3, R2-5)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Egress gate, data-class routing &amp; trusted LAN (WP4, R2-8)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Job runtime &amp; diff approval flow (WP5, R2-1..R3-3)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Coding agent &amp; sandbox confinement (WP6, R2-4, R3-1)</td><td><span class="badge implemented">implemented</span></td><td>Linux bwrap, macOS sandbox-exec, Docker CI</td></tr>
+          <tr data-status="implemented"><td>Execute path &amp; exec policy (WP7, R2-3, R3-5)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Audit log &amp; pre-mutation undo (R2-7, R3-4)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>End-to-end taint regression guard (WP8)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Stage 5B: Web reader (fetch_page)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Stage 5C: Unified local index (search_everything)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Stage 5D: Email &amp; calendar, read-only</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="implemented"><td>Stage 5E: Research agent (research, research_digest)</td><td><span class="badge implemented">implemented</span></td><td>Linux, macOS, Windows CI</td></tr>
+          <tr data-status="planned"><td>Stage 6–8: Model router, voice v2, vision, computer use</td><td><span class="badge planned">planned</span></td><td>Not started</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" role="tabpanel" id="tab-quickstart" aria-labelledby="btn-quickstart">
+      <h2>Quick Start</h2>
+      <div class="code-wrap">
+        <pre><code>pip install -r requirements.txt
+python furinaos.py serve --host 127.0.0.1 --port 8765
+python furinaos.py user add alice</code></pre>
+        <button class="copy-btn" type="button" aria-label="Copy quickstart commands">Copy</button>
+      </div>
+      <h3>Verify Audit Log</h3>
+      <div class="code-wrap">
+        <pre><code>python furinaos.py audit tail --user alice --limit 10
+python furinaos.py audit verify --user alice</code></pre>
+        <button class="copy-btn" type="button" aria-label="Copy audit commands">Copy</button>
+      </div>
+    </section>
+
+    <section class="panel" role="tabpanel" id="tab-safety" aria-labelledby="btn-safety">
+      <h2>How She Stays Safe</h2>
+      <ul>
+        <li><strong>Policy outside the LLM:</strong> <code>PermissionPolicy</code> enforces <code>ALLOW</code>, <code>ASK</code>, and <code>DENY</code> on every tool call.</li>
+        <li><strong>Taint tracking:</strong> Untrusted inputs (<code>fetch_page</code>, mail, research digests) taint the turn and block <code>open_url</code>, <code>execute</code>, and unverified <code>remember</code>.</li>
+        <li><strong>Sandboxing:</strong> Coding and test runs use scrubbed env vars, timeout tree-kills, and OS/container isolation (<code>bwrap</code>, <code>sandbox-exec</code>, or <code>docker</code>).</li>
+        <li><strong>Audit &amp; undo:</strong> SHA-256 hash-chained <code>audit.jsonl</code> and pre-mutation snapshots in <code>undo/</code>.</li>
+      </ul>
+    </section>
+
+    <section class="panel" role="tabpanel" id="tab-faq" aria-labelledby="btn-faq">
+      <h2>Frequently Asked Questions</h2>
+      <label for="faq-search" style="display:block;font-weight:600;margin-bottom:0.35rem;">Search FAQ</label>
+      <input id="faq-search" type="search" placeholder="Filter questions (e.g. cloud, models, offline)..." />
+      <p id="faq-count" style="color:var(--muted);font-size:0.85rem;margin-top:0;"></p>
+      <div id="faq-list">
+        <details open>
+          <summary>Why not just use a cloud assistant?</summary>
+          <p>Cloud assistants are great until you want local-first privacy, offline operation, git-repo coding jobs with diff approval, and hash-chained audit logs on your own machine.</p>
+        </details>
+        <details>
+          <summary>Can I use my own models?</summary>
+          <p>Yes. Configure local Ollama models, LAN GPU hosts via <code>network.trusted_hosts</code>, or OpenAI-compatible endpoints when online. Use <code>furinaos re-embed</code> when switching embedding models.</p>
+        </details>
+        <details>
+          <summary>Does she send my data anywhere?</summary>
+          <p>When <code>network.mode</code> is <code>offline</code>, outbound non-loopback requests are blocked by <code>EgressGate</code>. Even online, <code>routing.local_only</code> keeps email, project, and memory data off remote providers.</p>
+        </details>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab-btn'));
+      var panels = Array.prototype.slice.call(document.querySelectorAll('.panel'));
+      function activate(tab) {
+        tabs.forEach(function (t) {
+          var sel = t === tab;
+          t.setAttribute('aria-selected', sel ? 'true' : 'false');
+        });
+        panels.forEach(function (p) {
+          p.classList.toggle('active', p.id === tab.getAttribute('aria-controls'));
+        });
+      }
+      tabs.forEach(function (tab, idx) {
+        tab.addEventListener('click', function () { activate(tab); });
+        tab.addEventListener('keydown', function (e) {
+          if (e.key === 'ArrowRight') {
+            var next = tabs[(idx + 1) % tabs.length];
+            next.focus();
+            activate(next);
+          } else if (e.key === 'ArrowLeft') {
+            var prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+            prev.focus();
+            activate(prev);
+          }
+        });
+      });
+
+      var filterBtns = Array.prototype.slice.call(document.querySelectorAll('.filter-btn'));
+      var rows = Array.prototype.slice.call(document.querySelectorAll('#status-body tr'));
+      filterBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var f = btn.getAttribute('data-filter');
+          filterBtns.forEach(function (b) { b.classList.toggle('active', b === btn); });
+          rows.forEach(function (r) {
+            r.style.display = (f === 'all' || r.getAttribute('data-status') === f) ? '' : 'none';
+          });
+        });
+      });
+
+      Array.prototype.slice.call(document.querySelectorAll('.copy-btn')).forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var code = btn.parentElement.querySelector('code').textContent;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(code);
+          }
+          btn.textContent = 'Copied!';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1500);
+        });
+      });
+
+      var searchInput = document.getElementById('faq-search');
+      var faqItems = Array.prototype.slice.call(document.querySelectorAll('#faq-list details'));
+      var faqCount = document.getElementById('faq-count');
+      function filterFaq() {
+        var q = (searchInput.value || '').trim().toLowerCase();
+        var shown = 0;
+        faqItems.forEach(function (item) {
+          var match = !q || item.textContent.toLowerCase().indexOf(q) !== -1;
+          item.style.display = match ? '' : 'none';
+          if (match) shown += 1;
+        });
+        faqCount.textContent = shown + ' of ' + faqItems.length + ' questions shown';
+      }
+      searchInput.addEventListener('input', filterFaq);
+      filterFaq();
+    })();
+  </script>
+</body>
+</html>
