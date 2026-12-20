@@ -87,6 +87,25 @@ def main(argv: list[str] | None = None) -> int:
     mail_tc.add_argument("--starttls", action="store_true")
     mail_tc.add_argument("--allow-insecure", action="store_true")
 
+    pro_p = sub.add_parser("proactive", help="Inspect proactive engine status")
+    pro_sub = pro_p.add_subparsers(dest="proactive_cmd", required=True)
+    pro_st = pro_sub.add_parser("status", help="Show proactive budgets, DND, and trigger weights")
+    pro_st.add_argument("--user", default="default")
+
+    init_p = sub.add_parser("init", help="First-run companion setup wizard")
+    init_p.add_argument("--user", default="default")
+    init_p.add_argument("--name", default="")
+    init_p.add_argument("--address-style", default="")
+    init_p.add_argument("--persona", default="furina")
+    init_p.add_argument("--voice", action="store_true")
+    init_p.add_argument("--sources", default="projects,news")
+    init_p.add_argument("--quiet-hours", default="")
+    init_p.add_argument("--non-interactive", action="store_true")
+    init_p.add_argument("--force", action="store_true")
+
+    bench_p = sub.add_parser("bench-companion", help="Run companion evaluation suite")
+    bench_p.add_argument("--model", default=None, help="Model tag to evaluate")
+
     args = parser.parse_args(argv)
     if args.command == "fetch-models":
         from config_loader import get_config
@@ -215,6 +234,56 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Total messages: {info['total_messages']} | would_sync: {info['would_sync']} | header_ok: {info['sample_header_ok']}")
         return 0
 
+    if args.command == "proactive" and args.proactive_cmd == "status":
+        import json
+        from core.proactive import ProactiveEngine
+        from core.user_context import UserContext
+
+        st = ProactiveEngine(UserContext(args.user).root).get_status()
+        print(json.dumps(st, indent=2))
+        return 0
+
+    if args.command == "init":
+        import json
+        from core.user_context import UserContext
+        from core.user_profile import UserProfileStore
+
+        ctx = UserContext(args.user)
+        ctx.ensure_dirs()
+        cfg_file = ctx.root / "init_config.json"
+        if cfg_file.exists() and not args.force:
+            if args.non_interactive:
+                print(f"Existing config at {cfg_file}; pass --force to overwrite.", file=sys.stderr)
+                return 1
+            ans = input(f"Existing config found at {cfg_file}. Overwrite? [y/N]: ").strip().lower()
+            if ans not in ("y", "yes"):
+                print("Aborted without overwriting.")
+                return 1
+
+        pref_name = args.name or ("" if args.non_interactive else input("Preferred name: ").strip())
+        addr_style = args.address_style or ("" if args.non_interactive else input("How should I address you?: ").strip())
+        quiet_h = [q.strip() for q in (args.quiet_hours or "").split(",") if q.strip()]
+        sources = [s.strip() for s in (args.sources or "").split(",") if s.strip()]
+
+        pstore = UserProfileStore(ctx.root)
+        if pref_name:
+            pstore.set_field("preferred_name", pref_name, source="user_stated")
+        if addr_style:
+            pstore.set_field("address_style", addr_style, source="user_stated")
+
+        init_data = {
+            "user_id": ctx.user_id,
+            "persona": args.persona,
+            "voice_enabled": bool(args.voice),
+            "sources": sources,
+            "allow_remote": [],
+            "quiet_hours": quiet_h,
+        }
+        cfg_file.write_text(json.dumps(init_data, indent=2), encoding="utf-8")
+        print(f"Saved companion setup for '{ctx.user_id}' at {cfg_file}")
+        main(["doctor"])
+        return 0
+
     if args.command == "job":
         import json
         from core.jobs import JobStore
@@ -310,6 +379,33 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"Registered project '{spec.name}' at {spec.path}")
         return 0
+
+    if args.command == "bench-companion":
+        import os
+        from pathlib import Path
+        import tempfile
+        from tests.test_wp_b6_companion_eval import run_companion_eval
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            old_home = os.environ.get("FURINAOS_HOME")
+            os.environ["FURINAOS_HOME"] = td
+            try:
+                results = run_companion_eval(Path(td))
+            finally:
+                if old_home is None:
+                    os.environ.pop("FURINAOS_HOME", None)
+                else:
+                    os.environ["FURINAOS_HOME"] = old_home
+        total_ok = sum(ok for ok, _ in results.values())
+        total_n = sum(n for _, n in results.values())
+        if args.model:
+            print(f"Model: {args.model}")
+        for cat, (ok, n) in sorted(results.items()):
+            pct = (100.0 * ok / n) if n else 0.0
+            print(f"{cat}: {ok}/{n} ({pct:.0f}%)")
+        total_pct = (100.0 * total_ok / total_n) if total_n else 0.0
+        print(f"TOTAL: {total_ok}/{total_n} ({total_pct:.1f}%)")
+        return 0 if total_n > 0 and (total_ok / total_n) >= 0.95 else 1
 
     if args.command == "serve":
         try:

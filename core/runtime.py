@@ -60,7 +60,8 @@ class UserSession:
     tool_registry: Any
     audit_logger: AuditLogger
     undo_store: UndoStore
-    chat_history: deque = field(default_factory=lambda: deque(maxlen=8))
+    chat_history: deque = field(default_factory=lambda: deque(maxlen=6))
+    rolling_summary: str = ""
     turn_lock: threading.Lock = field(default_factory=threading.Lock)
     last_user_activity_ts: float = 0.0
 
@@ -535,12 +536,47 @@ class CoreRuntime:
     def handle_command(
         self, command_text: str, user_id: str = "default"
     ) -> Optional[dict[str, Any]]:
-        """Handle slash commands uniformly for all clients. Returns None if not a slash command."""
+        """Handle slash and profile commands uniformly for all clients. Returns None if not a command."""
         raw = (command_text or "").strip()
+        low = raw.lower()
+        sess = self.get_session(user_id)
+
+        if low in ("what do you know about me", "what do you know about me?"):
+            from core.user_profile import UserProfileStore
+
+            pstore = UserProfileStore(sess.ctx.root)
+            return {
+                "route": "command",
+                "text": pstore.format_summary(),
+                "logs": sess.guardrails.security_logs,
+                "risk_score": 0,
+            }
+        if low.startswith("forget "):
+            target = raw[len("forget ") :].strip()
+            from core.user_profile import UserProfileStore
+
+            removed = UserProfileStore(sess.ctx.root).forget_item(target)
+            return {
+                "route": "command",
+                "text": f"Forgot {removed} item(s) matching '{target}'.",
+                "logs": sess.guardrails.security_logs,
+                "risk_score": 0,
+            }
+        if low.startswith("correct ") and "=" in raw:
+            rest = raw[len("correct ") :].strip()
+            k, v = rest.split("=", 1)
+            from core.user_profile import UserProfileStore
+
+            UserProfileStore(sess.ctx.root).correct_item(k, v)
+            return {
+                "route": "command",
+                "text": f"Updated '{k.strip()}' to '{v.strip()}'.",
+                "logs": sess.guardrails.security_logs,
+                "risk_score": 0,
+            }
+
         if not raw.startswith("/"):
             return None
-
-        sess = self.get_session(user_id)
         if raw == "/help":
             return {
                 "route": "command",
@@ -720,21 +756,36 @@ class CoreRuntime:
             ollama_tools = registry.to_ollama_tools() if use_native else None
             persona = sess.persona_manager.load_active()
             persona_block = persona.system_prompt
+            if getattr(persona, "address_style", ""):
+                persona_block += f"\nAddress user as: {persona.address_style}"
+            if getattr(persona, "tone", ""):
+                persona_block += f"\nTone: {persona.tone}"
+            if getattr(persona, "example_lines", None):
+                persona_block += "\nExample lines:\n" + "\n".join(f"- {l}" for l in persona.example_lines[:3])
             if persona.style_rules:
                 persona_block += "\nStyle rules:\n" + "\n".join(
                     f"- {r}" for r in persona.style_rules
                 )
+            from core.user_profile import UserProfileStore
+
+            rel_profile = UserProfileStore(sess.ctx.root).format_for_prompt()
+            base_profile = load_user_profile(sess.ctx.profile_path)
+            combined_profile = "\n".join(x for x in (base_profile, rel_profile) if x).strip()
+            ctx_text = self._get_time_context()
+            if getattr(sess, "rolling_summary", ""):
+                ctx_text = f"{ctx_text}\nEarlier conversation summary:\n{sess.rolling_summary}".strip()
             system_prompt = build_system_prompt(
                 persona_prompt=persona_block,
-                user_profile=load_user_profile(sess.ctx.profile_path),
+                user_profile=combined_profile,
                 tool_menu=registry.prompt_menu(),
-                time_context=self._get_time_context(),
+                time_context=ctx_text,
                 use_native_tools=use_native,
             )
             sess.guardrails.output_guard.set_system_prompt(system_prompt)
 
             self._turn_local.user_id = sess.ctx.user_id
             self._turn_local.event_callback = event_callback
+            self._emit("presence", {"state": "thinking", "user_id": sess.ctx.user_id}, event_callback)
             try:
                 for step in range(self.max_agent_steps):
                     messages = build_messages(
@@ -843,6 +894,21 @@ class CoreRuntime:
                                 {"tool": tool_name, "user_id": sess.ctx.user_id},
                                 event_callback,
                             )
+                            _prog_map = {
+                                "mail_search": "Checking your mail...",
+                                "mail_read": "Reading that email...",
+                                "mail_summarize_inbox": "Summarizing your inbox...",
+                                "fetch_page": "Reading that page...",
+                                "search_everything": "Searching local index...",
+                                "research_digest": "Checking research digest...",
+                                "web_search": "Searching the web...",
+                            }
+                            prog_msg = _prog_map.get(tool_name, f"Running {tool_name}...")
+                            self._emit(
+                                "progress",
+                                {"text": prog_msg, "user_id": sess.ctx.user_id},
+                                event_callback,
+                            )
                             spec = registry.resolve(tool_name)
                             route, tool_output = registry.dispatch(
                                 tool_name,
@@ -935,6 +1001,7 @@ class CoreRuntime:
                 }
             finally:
                 sess.tools.summarize_fn = None
+                self._emit("presence", {"state": "idle", "user_id": sess.ctx.user_id}, event_callback)
                 self._turn_local.user_id = "default"
                 self._turn_local.event_callback = None
 
@@ -947,6 +1014,14 @@ class CoreRuntime:
                 user_id=sess.ctx.user_id,
             )
             if origin == "user":
+                if sess.chat_history.maxlen and len(sess.chat_history) >= sess.chat_history.maxlen:
+                    old_u, old_a = sess.chat_history[0]
+                    snippet = f"User: {str(old_u)[:120]} -> Assistant: {str(old_a)[:120]}"
+                    sess.rolling_summary = (
+                        (sess.rolling_summary + "\n" + snippet).strip()[-1200:]
+                        if sess.rolling_summary
+                        else snippet
+                    )
                 sess.chat_history.append((processed_prompt, final_response))
 
             if not streamed_tokens:

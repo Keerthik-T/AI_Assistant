@@ -39,6 +39,30 @@ def execute_job(store: JobStore, job_id: str) -> int:
             store.update_state(job_id, "succeeded", append_log="Noop job completed.", pid=0)
             return 0
 
+        if kind == "consolidate":
+            from conversation_store import ConversationStore
+            from core.user_context import UserContext
+            from core.user_profile import UserProfileStore
+
+            user_id = str(job.get("user_id") or "default")
+            ctx = UserContext(user_id, base_dir=store.db_path.parent)
+            cstore = ConversationStore(db_path=ctx.conversation_db)
+            try:
+                turns = cstore.load_recent_user_turns(limit=50, user_id=user_id)
+            finally:
+                cstore.close()
+            pstore = UserProfileStore(ctx.root)
+            added = pstore.consolidate_turns(
+                [{"user_text": t.user_text, "tainted": False} for t in turns]
+            )
+            store.update_state(
+                job_id,
+                "succeeded",
+                append_log=f"Consolidated {len(added)} episodic memories into pending review.",
+                pid=0,
+            )
+            return 0
+
         if kind == "research":
             from config_loader import get_config
             from core.egress import EgressGate

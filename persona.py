@@ -44,6 +44,14 @@ class PersonaPack:
     sleep_phrases: list[str] = field(default_factory=list)
     canned_lines: dict[str, str] = field(default_factory=dict)
     ui: dict[str, Any] = field(default_factory=dict)
+    schema_version: int = 1
+    address_style: str = ""
+    tone: str = ""
+    humor_level: str = ""
+    verbosity: str = ""
+    formality: str = ""
+    proactivity_level: str = ""
+    example_lines: list[str] = field(default_factory=list)
 
 
 def _check_forbidden_keys(obj: Any, path: str = "") -> None:
@@ -115,6 +123,14 @@ def load_persona(persona_dir: Path) -> PersonaPack:
         sleep_phrases=[str(x) for x in raw["sleep_phrases"]],
         canned_lines={str(k): str(v) for k, v in canned.items()},
         ui=dict(raw["ui"]),
+        schema_version=int(raw.get("schema_version", 1) or 1),
+        address_style=str(raw.get("address_style") or ""),
+        tone=str(raw.get("tone") or ""),
+        humor_level=str(raw.get("humor_level") or ""),
+        verbosity=str(raw.get("verbosity") or ""),
+        formality=str(raw.get("formality") or ""),
+        proactivity_level=str(raw.get("proactivity_level") or ""),
+        example_lines=[str(x) for x in (raw.get("example_lines") or [])],
     )
 
 

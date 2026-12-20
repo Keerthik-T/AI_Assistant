@@ -383,6 +383,11 @@ class DaemonServer:
 
                     if path == "/status":
                         self._send_json(200, server_ref.runtime.get_status())
+                    elif path == "/profile":
+                        from core.user_profile import UserProfileStore
+
+                        sess = server_ref.runtime.get_session(uid)
+                        self._send_json(200, UserProfileStore(sess.ctx.root).get_profile())
                     elif path == "/audit":
                         limit = int(query.get("limit", ["50"])[0])
                         self._send_json(
@@ -579,6 +584,28 @@ class DaemonServer:
                             self._send_json(404, {"error": "not found"})
                         else:
                             self._send_json(200, job)
+                        return
+
+                    if path == "/profile/review":
+                        from core.user_profile import UserProfileStore
+
+                        sess = server_ref.runtime.get_session(uid)
+                        res = UserProfileStore(sess.ctx.root).review_item(
+                            str(body.get("item_id", "")),
+                            str(body.get("action", "")),
+                        )
+                        if res is None:
+                            self._send_json(404, {"error": "not found"})
+                        else:
+                            self._send_json(200, res)
+                        return
+
+                    if path == "/profile/forget":
+                        from core.user_profile import UserProfileStore
+
+                        sess = server_ref.runtime.get_session(uid)
+                        removed = UserProfileStore(sess.ctx.root).forget_item(str(body.get("query", "")))
+                        self._send_json(200, {"removed": removed})
                         return
 
                     if path == "/history/export":
