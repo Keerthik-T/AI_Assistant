@@ -12,7 +12,7 @@ import time
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-from core.egress import EgressBlockedError, EgressGate
+from core.egress import EgressBlockedError, EgressGate, SsrfBlockedError
 from core.sanitize import sanitize_html, sanitize_text
 
 DEFAULT_MAX_PAGE_BYTES = 512 * 1024  # 512 KB
@@ -121,6 +121,9 @@ def fetch_page(
     cache: Optional[WebPageCache] = None,
     max_bytes: int = DEFAULT_MAX_PAGE_BYTES,
     timeout: float = 12.0,
+    summarize_fn: Optional[Any] = None,
+    ctx_len: int = 4096,
+    summarize_threshold: int = 16000,
 ) -> str:
     """Fetch a web page through EgressGate with size/type caps and offline cache fallback."""
     target = (url or "").strip()
@@ -142,6 +145,8 @@ def fetch_page(
                 )
         try:
             egress.check(purpose="fetch_page", url=target)
+        except SsrfBlockedError as e:
+            return f"Blocked by network safety policy: address not allowed ({e})"
         except EgressBlockedError as e:
             return f"Blocked by offline mode: {e}"
 
@@ -153,6 +158,8 @@ def fetch_page(
             stream=True,
             headers={"User-Agent": "FurinaOS-WebReader/1.0"},
         )
+    except SsrfBlockedError as e:
+        return f"Blocked by network safety policy: address not allowed ({e})"
     except EgressBlockedError as e:
         if cache is not None:
             cached = cache.get(target)
@@ -211,6 +218,15 @@ def fetch_page(
     title, text, removed_hidden = extract_readable_with_meta(raw_text, content_type=ct)
     if truncated:
         text = text[: max_bytes - 256] + "\n\n[truncated at size cap]"
+    if summarize_fn is not None and len(text) > summarize_threshold:
+        from core.summarize import summarize_items
+
+        chunk_size = max(1000, (int(ctx_len) - 512) * 3)
+        chunks_in = [
+            {"id": f"{target}#part-{idx + 1}", "text": text[i : i + chunk_size]}
+            for idx, i in enumerate(range(0, len(text), chunk_size))
+        ]
+        text = summarize_items(chunks_in, summarize_fn, ctx_len=ctx_len)
     now = time.time()
     if cache is not None:
         cache.put(target, title, text, ct, fetched_at=now)

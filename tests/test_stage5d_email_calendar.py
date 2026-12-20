@@ -279,6 +279,7 @@ def test_stage5d_imap_ics_sync_keyring_hostile_email_and_offline_summary(tmp_pat
         replies_off = iter(
             [
                 json.dumps({"tool": "mail_summarize_inbox", "args": {"days": 7, "unread_only": True}}),
+                "Summary: Weekly Project Status (<m1@example.com>) and Urgent Action (<m2@example.com>).",
                 '{"answer": "Unread mail this week: Weekly Project Status and Urgent Action."}',
             ]
         )

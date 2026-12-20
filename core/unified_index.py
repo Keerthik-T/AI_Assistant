@@ -104,15 +104,17 @@ def _is_unified_secret(rel_path: Path) -> bool:
     return False
 
 
-def _embed_text_local(text: str, dims: int = 128) -> Optional[list[float]]:
+def _build_index_embedder(cfg: Optional[dict] = None, embedding_provider: Any = None) -> tuple[str, Any]:
     try:
-        from memory_manager import LocalHashEmbeddingFunction
+        from config_loader import get_config
+        from providers.embeddings import build_embedding_function
 
-        fn = LocalHashEmbeddingFunction(dims=dims)
-        vecs = fn([text])
-        return [float(x) for x in vecs[0]] if vecs else None
+        active_cfg = cfg or get_config()
+        return build_embedding_function(active_cfg, provider=embedding_provider)
     except Exception:
-        return None
+        from providers.embeddings import LocalHashEmbeddingFunction
+
+        return "local_hash", LocalHashEmbeddingFunction()
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -129,15 +131,38 @@ def _cosine(a: list[float], b: list[float]) -> float:
 class UnifiedIndex:
     """Per-user SQLite FTS5 + vector RRF index across notes, files, mail, projects, news, and web cache."""
 
-    def __init__(self, user_root: Path | str, enabled_sources: Optional[set[str]] = None) -> None:
+    def __init__(
+        self,
+        user_root: Path | str,
+        enabled_sources: Optional[set[str]] = None,
+        cfg: Optional[dict[str, Any]] = None,
+        embedding_provider: Any = None,
+    ) -> None:
         self.user_root = Path(user_root)
         self.enabled_sources = set(enabled_sources) if enabled_sources is not None else None
+        self.embedding_model_id, self._embedding_fn = _build_index_embedder(
+            cfg=cfg, embedding_provider=embedding_provider
+        )
         self.db_path = self.user_root / "unified_index.db"
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS unified_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO unified_meta (key, value) VALUES ('embedding_model_id', ?)
+                """,
+                (self.embedding_model_id,),
+            )
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS unified_docs (
@@ -172,6 +197,51 @@ class UnifiedIndex:
                 """
             )
             self._conn.commit()
+
+    def get_meta(self, key: str) -> Optional[str]:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM unified_meta WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row is not None else None
+
+    def _embed(self, text: str) -> Optional[list[float]]:
+        try:
+            vecs = self._embedding_fn([text])
+            if vecs:
+                return [float(x) for x in vecs[0]]
+        except Exception:
+            pass
+        return None
+
+    def re_embed(self, cfg: Optional[dict[str, Any]] = None, embedding_provider: Any = None) -> int:
+        if cfg is not None or embedding_provider is not None:
+            self.embedding_model_id, self._embedding_fn = _build_index_embedder(
+                cfg=cfg, embedding_provider=embedding_provider
+            )
+        with self._lock:
+            rows = self._conn.execute("SELECT doc_id, title, body FROM unified_docs").fetchall()
+        updated = 0
+        for r in rows:
+            vec = self._embed(f"{r['title']}\n{(r['body'] or '')[:2000]}")
+            if vec is not None:
+                with self._lock:
+                    self._conn.execute(
+                        """
+                        INSERT INTO unified_vectors (doc_id, vec_json) VALUES (?, ?)
+                        ON CONFLICT(doc_id) DO UPDATE SET vec_json=excluded.vec_json
+                        """,
+                        (r["doc_id"], json.dumps(vec)),
+                    )
+                    updated += 1
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO unified_meta (key, value) VALUES ('embedding_model_id', ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                """,
+                (self.embedding_model_id,),
+            )
+            self._conn.commit()
+        return updated
 
     def upsert(
         self,
@@ -217,7 +287,7 @@ class UnifiedIndex:
                 "INSERT INTO unified_docs_fts (doc_id, source, uri, title, body) VALUES (?, ?, ?, ?, ?)",
                 (doc_id, source, uri, title, body),
             )
-            vec = _embed_text_local(f"{title}\n{body[:2000]}")
+            vec = self._embed(f"{title}\n{body[:2000]}")
             if vec is not None:
                 self._conn.execute(
                     """
@@ -227,6 +297,51 @@ class UnifiedIndex:
                     (doc_id, json.dumps(vec)),
                 )
             self._conn.commit()
+
+    def get_meta(self, key: str) -> Optional[str]:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM unified_meta WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row is not None else None
+
+    def _embed(self, text: str) -> Optional[list[float]]:
+        try:
+            vecs = self._embedding_fn([text])
+            if vecs:
+                return [float(x) for x in vecs[0]]
+        except Exception:
+            pass
+        return None
+
+    def re_embed(self, cfg: Optional[dict[str, Any]] = None, embedding_provider: Any = None) -> int:
+        if cfg is not None or embedding_provider is not None:
+            self.embedding_model_id, self._embedding_fn = _build_index_embedder(
+                cfg=cfg, embedding_provider=embedding_provider
+            )
+        with self._lock:
+            rows = self._conn.execute("SELECT doc_id, title, body FROM unified_docs").fetchall()
+        updated = 0
+        for r in rows:
+            vec = self._embed(f"{r['title']}\n{(r['body'] or '')[:2000]}")
+            if vec is not None:
+                with self._lock:
+                    self._conn.execute(
+                        """
+                        INSERT INTO unified_vectors (doc_id, vec_json) VALUES (?, ?)
+                        ON CONFLICT(doc_id) DO UPDATE SET vec_json=excluded.vec_json
+                        """,
+                        (r["doc_id"], json.dumps(vec)),
+                    )
+                    updated += 1
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO unified_meta (key, value) VALUES ('embedding_model_id', ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                """,
+                (self.embedding_model_id,),
+            )
+            self._conn.commit()
+        return updated
         return True
 
     def delete(self, doc_id: str) -> None:
@@ -236,6 +351,51 @@ class UnifiedIndex:
             self._conn.execute("DELETE FROM unified_vectors WHERE doc_id = ?", (doc_id,))
             self._conn.commit()
 
+    def get_meta(self, key: str) -> Optional[str]:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM unified_meta WHERE key = ?", (key,)).fetchone()
+        return str(row["value"]) if row is not None else None
+
+    def _embed(self, text: str) -> Optional[list[float]]:
+        try:
+            vecs = self._embedding_fn([text])
+            if vecs:
+                return [float(x) for x in vecs[0]]
+        except Exception:
+            pass
+        return None
+
+    def re_embed(self, cfg: Optional[dict[str, Any]] = None, embedding_provider: Any = None) -> int:
+        if cfg is not None or embedding_provider is not None:
+            self.embedding_model_id, self._embedding_fn = _build_index_embedder(
+                cfg=cfg, embedding_provider=embedding_provider
+            )
+        with self._lock:
+            rows = self._conn.execute("SELECT doc_id, title, body FROM unified_docs").fetchall()
+        updated = 0
+        for r in rows:
+            vec = self._embed(f"{r['title']}\n{(r['body'] or '')[:2000]}")
+            if vec is not None:
+                with self._lock:
+                    self._conn.execute(
+                        """
+                        INSERT INTO unified_vectors (doc_id, vec_json) VALUES (?, ?)
+                        ON CONFLICT(doc_id) DO UPDATE SET vec_json=excluded.vec_json
+                        """,
+                        (r["doc_id"], json.dumps(vec)),
+                    )
+                    updated += 1
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO unified_meta (key, value) VALUES ('embedding_model_id', ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                """,
+                (self.embedding_model_id,),
+            )
+            self._conn.commit()
+        return updated
+
     def search(
         self,
         query: str,
@@ -244,6 +404,7 @@ class UnifiedIndex:
         since: Optional[float] = None,
         enabled_sources: Optional[set[str]] = None,
         limit: int = 8,
+        mode: str = "hybrid",
     ) -> list[dict[str, Any]]:
         """Search unified index with OR/BM25 + vector reciprocal rank fusion."""
         raw_tokens = [t.lower() for t in _FTS_TOKEN_RE.findall(query or "")]
@@ -276,10 +437,14 @@ class UnifiedIndex:
         sql += "ORDER BY bm25(unified_docs_fts) ASC LIMIT 30"
 
         with self._lock:
-            bm25_rows = self._conn.execute(sql, tuple(params)).fetchall()
+            bm25_rows = (
+                self._conn.execute(sql, tuple(params)).fetchall()
+                if mode in ("hybrid", "bm25")
+                else []
+            )
 
             # Vector search fallback/fusion
-            q_vec = _embed_text_local(" ".join(terms))
+            q_vec = self._embed(" ".join(terms)) if mode in ("hybrid", "vector") else None
             vec_rows: list[tuple[float, sqlite3.Row]] = []
             if q_vec is not None:
                 v_sql = (
@@ -317,8 +482,10 @@ class UnifiedIndex:
             # Weight BM25 slightly higher than hash-vector tie-breaker
             rrf_scores[did] = rrf_scores.get(did, 0.0) + (2.0 / (60 + bm25_rank))
 
-        for v_rank, (_sim, r) in enumerate(vec_rows[:20], 1):
+        for v_rank, (sim, r) in enumerate(vec_rows[:20], 1):
             did = r["doc_id"]
+            if mode == "hybrid" and did not in docs_by_id and sim < 0.25:
+                continue
             docs_by_id.setdefault(did, r)
             rrf_scores[did] = rrf_scores.get(did, 0.0) + (1.0 / (60 + v_rank))
 

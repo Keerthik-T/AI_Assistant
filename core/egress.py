@@ -36,6 +36,10 @@ class EgressBlockedError(PermissionError):
     """Raised when an outbound network request is blocked by network.mode=offline."""
 
 
+class SsrfBlockedError(EgressBlockedError):
+    """Raised when an outbound request targets a disallowed internal/private address."""
+
+
 class DataClassRoutingError(PermissionError):
     """Raised when a remote provider is called with a local_only data class."""
 
@@ -152,7 +156,7 @@ class EgressGate:
         parsed = urlparse(url)
         scheme = (parsed.scheme or "").lower()
         if scheme not in ("http", "https") or not parsed.hostname:
-            raise EgressBlockedError(f"Blocked invalid or unsupported URL scheme: {url!r}")
+            raise SsrfBlockedError(f"Blocked by network safety policy: address not allowed ({url!r})")
         orig_host = parsed.hostname.strip()
         port = parsed.port or (443 if scheme == "https" else 80)
 
@@ -163,7 +167,7 @@ class EgressGate:
         try:
             lit_ip = ipaddress.ip_address(orig_host.strip("[]"))
             if _is_disallowed_ip(lit_ip):
-                raise EgressBlockedError(f"SSRF blocked disallowed IP address: {orig_host}")
+                raise SsrfBlockedError(f"Blocked by network safety policy: address not allowed ({orig_host})")
             return str(lit_ip), orig_host, port, scheme
         except ValueError:
             pass
@@ -171,9 +175,9 @@ class EgressGate:
         try:
             infos = socket.getaddrinfo(orig_host, port, type=socket.SOCK_STREAM)
         except OSError as e:
-            raise EgressBlockedError(f"DNS resolution failed for {orig_host!r}: {e}") from e
+            raise SsrfBlockedError(f"Blocked by network safety policy: DNS resolution failed for {orig_host!r}: {e}") from e
         if not infos:
-            raise EgressBlockedError(f"DNS resolution returned no addresses for {orig_host!r}")
+            raise SsrfBlockedError(f"Blocked by network safety policy: DNS returned no addresses for {orig_host!r}")
 
         validated_ip = None
         for _fam, _stype, _proto, _canon, sockaddr in infos:
@@ -181,10 +185,10 @@ class EgressGate:
             try:
                 ip_obj = ipaddress.ip_address(ip_str)
             except ValueError as e:
-                raise EgressBlockedError(f"Invalid resolved IP {ip_str!r} for {orig_host!r}") from e
+                raise SsrfBlockedError(f"Blocked by network safety policy: invalid IP {ip_str!r}") from e
             if _is_disallowed_ip(ip_obj):
-                raise EgressBlockedError(
-                    f"SSRF blocked {orig_host!r} resolving to disallowed IP {ip_str}"
+                raise SsrfBlockedError(
+                    f"Blocked by network safety policy: address not allowed ({orig_host!r} -> {ip_str})"
                 )
             if validated_ip is None:
                 validated_ip = ip_str
@@ -197,7 +201,19 @@ class EgressGate:
         max_redirects: int = 5,
         **kwargs: Any,
     ) -> requests.Response:
-        """Fetch URL with SSRF DNS/IP validation, manual redirect checks, and IP pinning."""
+        """Fetch URL with SSRF DNS/IP validation, manual redirect checks, and HTTP/HTTPS IP pinning."""
+        from requests.adapters import HTTPAdapter
+
+        class _PinnedHTTPSAdapter(HTTPAdapter):
+            def __init__(self, target_host: str) -> None:
+                self._target_host = target_host
+                super().__init__()
+
+            def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+                pool_kwargs["assert_hostname"] = self._target_host
+                pool_kwargs["server_hostname"] = self._target_host
+                return super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+
         current_url = (url or "").strip()
         user_headers = dict(kwargs.pop("headers", None) or {})
         kwargs.pop("allow_redirects", None)
@@ -210,7 +226,7 @@ class EgressGate:
             validated_ip, orig_host, port, scheme = self._resolve_and_validate_url(current_url)
             parsed = urlparse(current_url)
             req_headers = dict(user_headers)
-            if scheme == "http" and validated_ip != orig_host:
+            if validated_ip != orig_host:
                 host_hdr = f"{orig_host}:{parsed.port}" if parsed.port else orig_host
                 req_headers.setdefault("Host", host_hdr)
                 ip_netloc = f"[{validated_ip}]" if ":" in validated_ip else validated_ip
@@ -220,13 +236,27 @@ class EgressGate:
             else:
                 connect_url = current_url
 
-            resp = requests.request(
-                "GET",
-                connect_url,
-                allow_redirects=False,
-                headers=req_headers,
-                **kwargs,
-            )
+            if scheme == "https":
+                sess = requests.Session()
+                sess.mount("https://", _PinnedHTTPSAdapter(orig_host))
+                try:
+                    resp = sess.request(
+                        "GET",
+                        connect_url,
+                        allow_redirects=False,
+                        headers=req_headers,
+                        **kwargs,
+                    )
+                finally:
+                    sess.close()
+            else:
+                resp = requests.request(
+                    "GET",
+                    connect_url,
+                    allow_redirects=False,
+                    headers=req_headers,
+                    **kwargs,
+                )
             if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
                 next_url = urljoin(current_url, resp.headers["Location"])
                 resp.close()
@@ -234,7 +264,7 @@ class EgressGate:
                 continue
             return resp
 
-        raise EgressBlockedError(f"Blocked after exceeding {max_redirects} redirects from {url!r}")
+        raise SsrfBlockedError(f"Blocked by network safety policy: exceeded {max_redirects} redirects from {url!r}")
 
     def check(self, purpose: str = "", url: str = "") -> None:
         if not self.is_online_allowed(purpose=purpose, url=url):

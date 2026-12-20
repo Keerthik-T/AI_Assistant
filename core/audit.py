@@ -23,15 +23,37 @@ class AuditLogger:
 
     GENESIS_HASH = "0" * 64
 
-    def __init__(self, user_root: Path) -> None:
+    def __init__(self, user_root: Path, key_path: Optional[Path | str] = None) -> None:
         self.user_root = Path(user_root)
         self.audit_path = self.user_root / "audit.jsonl"
         self.head_path = self.user_root / "audit.head"
+        self._explicit_key_path = Path(key_path).expanduser() if key_path else None
         self._lock = threading.Lock()
         self._redactor = PIIRedactor()
 
     def _get_hmac_key(self) -> bytes:
         uid = self.user_root.name or "default"
+        cfg_key_path = self._explicit_key_path
+        if cfg_key_path is None:
+            try:
+                from config_loader import get_config
+
+                raw_kp = str((get_config().get("audit") or {}).get("key_path") or "").strip()
+                if raw_kp:
+                    cfg_key_path = Path(raw_kp).expanduser()
+            except Exception:
+                pass
+        if cfg_key_path is not None:
+            cfg_key_path.parent.mkdir(parents=True, exist_ok=True)
+            if cfg_key_path.exists():
+                return bytes.fromhex(cfg_key_path.read_text(encoding="utf-8").strip())
+            new_hex = secrets.token_hex(32)
+            cfg_key_path.write_text(new_hex, encoding="utf-8")
+            try:
+                os.chmod(cfg_key_path, 0o600)
+            except OSError:
+                pass
+            return bytes.fromhex(new_hex)
         kr_file = os.environ.get("FURINAOS_KEYRING_FILE")
         if kr_file:
             p = Path(kr_file)

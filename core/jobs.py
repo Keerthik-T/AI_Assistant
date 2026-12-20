@@ -26,6 +26,7 @@ VALID_JOB_STATES = frozenset(
         "waiting_confirmation",
         "waiting_approval",
         "succeeded",
+        "partial",
         "failed",
         "cancelled",
         "skipped_offline",
@@ -332,7 +333,7 @@ class JobStore:
         job = self.get_job(job_id, user_id=user_id)
         if job is None:
             return None
-        if job["state"] in ("succeeded", "failed", "cancelled", "skipped_offline"):
+        if job["state"] in ("succeeded", "partial", "failed", "cancelled", "skipped_offline"):
             return job
         if job["pid"] > 0:
             _kill_process_tree(job["pid"])

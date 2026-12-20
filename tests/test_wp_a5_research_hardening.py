@@ -108,10 +108,10 @@ def test_wp_a5_research_partial_failures_robots_offline_skip_and_topics(tmp_path
         rj = {}
         while time.monotonic() < deadline:
             rj = requests.get(f"{daemon.base_url}/jobs/{jid}", headers={"Authorization": f"Bearer {tok}"}, timeout=5.0).json()
-            if rj["state"] in ("succeeded", "failed", "skipped_offline"):
+            if rj["state"] in ("succeeded", "partial", "failed", "skipped_offline"):
                 break
             time.sleep(0.1)
-        assert rj["state"] == "succeeded", f"log={rj.get('log')}"
+        assert rj["state"] in ("succeeded", "partial"), f"log={rj.get('log')}"
 
         # Check digest & unified index (source=news, trust=untrusted) & hidden text stripped
         _, dig = sess.tool_registry.dispatch("research_digest", {"topic": "tech"}, origin="user")

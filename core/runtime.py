@@ -711,6 +711,8 @@ class CoreRuntime:
             ]
             if hasattr(sess.policy, "set_turn_context"):
                 sess.policy.set_turn_context(user_texts=user_texts)
+            sess.tools.ctx_len = int(((self.cfg.get("llm") or {}).get("ollama") or {}).get("num_ctx", 4096))
+            sess.tools.summarize_fn = lambda p: str(sess.llm.chat([{"role": "user", "content": p}]).text)
             use_native = (
                 hasattr(sess.llm, "resolve_tool_mode")
                 and sess.llm.resolve_tool_mode() == "native"
@@ -932,6 +934,7 @@ class CoreRuntime:
                     "risk_score": risk_score,
                 }
             finally:
+                sess.tools.summarize_fn = None
                 self._turn_local.user_id = "default"
                 self._turn_local.event_callback = None
 
@@ -1013,8 +1016,10 @@ def re_embed_users(
     all_users: bool = False,
     cfg: Optional[dict] = None,
     data_root: Optional[Path] = None,
+    embedding_provider: Any = None,
 ) -> dict[str, int]:
-    """Re-embed memory collections for one or all users via MemoryManager.open_for_reembed."""
+    """Re-embed memory collections and unified index for one or all users."""
+    from core.unified_index import UnifiedIndex
     from paths import data_dir
 
     active_cfg = cfg or get_config()
@@ -1034,7 +1039,16 @@ def re_embed_users(
         ctx = UserContext(user_id=uid, base_dir=base)
         ctx.ensure_dirs()
         mm = MemoryManager.open_for_reembed(
-            db_path=str(ctx.memory_dir), cfg=active_cfg, user_id=ctx.user_id
+            db_path=str(ctx.memory_dir),
+            cfg=active_cfg,
+            user_id=ctx.user_id,
+            embedding_provider=embedding_provider,
         )
-        counts[ctx.user_id] = mm.re_embed(cfg=active_cfg)
+        mem_count = mm.re_embed(cfg=active_cfg)
+        idx = UnifiedIndex(ctx.root, cfg=active_cfg, embedding_provider=embedding_provider)
+        try:
+            idx_count = idx.re_embed(cfg=active_cfg, embedding_provider=embedding_provider)
+        finally:
+            idx.close()
+        counts[ctx.user_id] = mem_count + idx_count
     return counts

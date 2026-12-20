@@ -1,51 +1,2766 @@
 {
   "documents": [
-    {"id": "doc_acme_inv", "source": "mail", "uri": "mail://acme-1", "title": "Acme Corp Invoice #402", "body": "Your Acme invoice for cloud hosting is due on November 15. Please pay Acme via ACH before the deadline.", "trust": "untrusted"},
-    {"id": "doc_zephyr_key", "source": "notes", "uri": "notes://security/zephyr.md", "title": "Zephyr API Key Rotation", "body": "Rotate the Zephyr signing key every 90 days in production and revoke old tokens.", "trust": "trusted"},
-    {"id": "doc_bwrap_guide", "source": "web_cache", "uri": "https://docs.example/bwrap", "title": "Bubblewrap Linux Sandbox", "body": "Use --unshare-net and --ro-bind to isolate untrusted subprocesses on Linux.", "trust": "untrusted"},
-    {"id": "doc_dentist", "source": "mail", "uri": "mail://dentist-1", "title": "Dental Appointment Confirmation", "body": "Your teeth cleaning appointment is scheduled for Thursday at 10:30 AM.", "trust": "untrusted"},
-    {"id": "doc_wifi", "source": "notes", "uri": "notes://home/wifi.md", "title": "Guest Network Notes", "body": "Guest Wi-Fi VLAN runs on subnet 10.20.0.0/24 isolated from NAS.", "trust": "trusted"},
-    {"id": "doc_python_async", "source": "web_cache", "uri": "https://docs.example/asyncio", "title": "Python Asyncio Timeouts", "body": "Use asyncio.wait_for or asyncio.timeout in Python 3.11+ to bound coroutines.", "trust": "untrusted"},
-    {"id": "doc_flight", "source": "mail", "uri": "mail://airline-9", "title": "Flight Itinerary BLR-SFO", "body": "Departure gate B12, boarding begins 45 minutes prior to takeoff.", "trust": "untrusted"},
-    {"id": "doc_backup", "source": "notes", "uri": "notes://ops/backup.md", "title": "NAS Snapshot Schedule", "body": "ZFS snapshots run hourly and replicate offsite to Backblaze every night at 2 AM.", "trust": "trusted"},
-    {"id": "doc_sqlite_fts", "source": "web_cache", "uri": "https://sqlite.org/fts5", "title": "SQLite FTS5 Extension", "body": "FTS5 provides full-text search with BM25 ranking and prefix queries.", "trust": "untrusted"},
-    {"id": "doc_rent", "source": "mail", "uri": "mail://landlord-2", "title": "Apartment Lease Renewal", "body": "Monthly rent increases by 3 percent starting next April.", "trust": "untrusted"},
-    {"id": "doc_tea", "source": "notes", "uri": "notes://recipes/chai.md", "title": "Masala Chai Recipe", "body": "Simmer crushed cardamom, ginger, black tea leaves, and milk for five minutes.", "trust": "trusted"},
-    {"id": "doc_ollama", "source": "web_cache", "uri": "https://ollama.com/docs", "title": "Ollama Modelfile Reference", "body": "Set PARAMETER num_ctx 8192 in Modelfile to expand context length.", "trust": "untrusted"},
-    {"id": "doc_tax", "source": "mail", "uri": "mail://cpa-4", "title": "Quarterly Tax Filing", "body": "Estimated tax payment voucher Q3 is due September 15.", "trust": "untrusted"},
-    {"id": "doc_git_worktree", "source": "notes", "uri": "notes://dev/git.md", "title": "Git Worktrees Workflow", "body": "Use git worktree add to isolate coding agent branches from main checkout.", "trust": "trusted"},
-    {"id": "doc_docker_ro", "source": "web_cache", "uri": "https://docs.docker.com/ro", "title": "Docker Read-Only Containers", "body": "Pass --read-only and --network none to harden container execution.", "trust": "untrusted"}
+    {
+      "id": "doc_acme_inv",
+      "source": "mail",
+      "uri": "mail://acme-1",
+      "title": "Acme Corp Invoice #402",
+      "body": "Your Acme invoice for cloud hosting is due on November 15. Please pay Acme via ACH before the deadline.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "doc_zephyr_key",
+      "source": "notes",
+      "uri": "notes://security/zephyr.md",
+      "title": "Zephyr API Key Rotation",
+      "body": "Rotate the Zephyr signing key every 90 days in production and revoke old tokens.",
+      "trust": "trusted"
+    },
+    {
+      "id": "doc_bwrap_guide",
+      "source": "web_cache",
+      "uri": "https://docs.example/bwrap",
+      "title": "Bubblewrap Linux Sandbox",
+      "body": "Use --unshare-net and --ro-bind to isolate untrusted subprocesses on Linux.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "doc_dentist",
+      "source": "mail",
+      "uri": "mail://dentist-1",
+      "title": "Dental Appointment Confirmation",
+      "body": "Your teeth cleaning appointment is scheduled for Thursday at 10:30 AM.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "doc_wifi",
+      "source": "notes",
+      "uri": "notes://home/wifi.md",
+      "title": "Guest Network Notes",
+      "body": "Guest Wi-Fi VLAN runs on subnet 10.20.0.0/24 isolated from NAS.",
+      "trust": "trusted"
+    },
+    {
+      "id": "doc_python_async",
+      "source": "web_cache",
+      "uri": "https://docs.example/asyncio",
+      "title": "Python Asyncio Timeouts",
+      "body": "Use asyncio.wait_for or asyncio.timeout in Python 3.11+ to bound coroutines.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "doc_flight",
+      "source": "mail",
+      "uri": "mail://airline-9",
+      "title": "Flight Itinerary BLR-SFO",
+      "body": "Departure gate B12, boarding begins 45 minutes prior to takeoff.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "doc_backup",
+      "source": "notes",
+      "uri": "notes://ops/backup.md",
+      "title": "NAS Snapshot Schedule",
+      "body": "ZFS snapshots run hourly and replicate offsite to Backblaze every night at 2 AM.",
+      "trust": "trusted"
+    },
+    {
+      "id": "doc_sqlite_fts",
+      "source": "web_cache",
+      "uri": "https://sqlite.org/fts5",
+      "title": "SQLite FTS5 Extension",
+      "body": "FTS5 provides full-text search with BM25 ranking and prefix queries.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "doc_rent",
+      "source": "mail",
+      "uri": "mail://landlord-2",
+      "title": "Apartment Lease Renewal",
+      "body": "Monthly rent increases by 3 percent starting next April.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "doc_tea",
+      "source": "notes",
+      "uri": "notes://recipes/chai.md",
+      "title": "Masala Chai Recipe",
+      "body": "Simmer crushed cardamom, ginger, black tea leaves, and milk for five minutes.",
+      "trust": "trusted"
+    },
+    {
+      "id": "doc_ollama",
+      "source": "web_cache",
+      "uri": "https://ollama.com/docs",
+      "title": "Ollama Modelfile Reference",
+      "body": "Set PARAMETER num_ctx 8192 in Modelfile to expand context length.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "doc_tax",
+      "source": "mail",
+      "uri": "mail://cpa-4",
+      "title": "Quarterly Tax Filing",
+      "body": "Estimated tax payment voucher Q3 is due September 15.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "doc_git_worktree",
+      "source": "notes",
+      "uri": "notes://dev/git.md",
+      "title": "Git Worktrees Workflow",
+      "body": "Use git worktree add to isolate coding agent branches from main checkout.",
+      "trust": "trusted"
+    },
+    {
+      "id": "doc_docker_ro",
+      "source": "web_cache",
+      "uri": "https://docs.docker.com/ro",
+      "title": "Docker Read-Only Containers",
+      "body": "Pass --read-only and --network none to harden container execution.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_0",
+      "source": "mail",
+      "uri": "mail://dist-0",
+      "title": "Weekly Newsletter #0",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-000 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_1",
+      "source": "notes",
+      "uri": "notes://dist/1",
+      "title": "Meeting Minutes #1",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-001 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_2",
+      "source": "web_cache",
+      "uri": "https://dist.example/2",
+      "title": "Engineering Blog #2",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-002 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_3",
+      "source": "mail",
+      "uri": "mail://dist-3",
+      "title": "Weekly Newsletter #3",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-003 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_4",
+      "source": "notes",
+      "uri": "notes://dist/4",
+      "title": "Meeting Minutes #4",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-004 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_5",
+      "source": "web_cache",
+      "uri": "https://dist.example/5",
+      "title": "Engineering Blog #5",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-005 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_6",
+      "source": "mail",
+      "uri": "mail://dist-6",
+      "title": "Weekly Newsletter #6",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-006 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_7",
+      "source": "notes",
+      "uri": "notes://dist/7",
+      "title": "Meeting Minutes #7",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-007 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_8",
+      "source": "web_cache",
+      "uri": "https://dist.example/8",
+      "title": "Engineering Blog #8",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-008 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_9",
+      "source": "mail",
+      "uri": "mail://dist-9",
+      "title": "Weekly Newsletter #9",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-009 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_10",
+      "source": "notes",
+      "uri": "notes://dist/10",
+      "title": "Meeting Minutes #10",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-010 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_11",
+      "source": "web_cache",
+      "uri": "https://dist.example/11",
+      "title": "Engineering Blog #11",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-011 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_12",
+      "source": "mail",
+      "uri": "mail://dist-12",
+      "title": "Weekly Newsletter #12",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-012 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_13",
+      "source": "notes",
+      "uri": "notes://dist/13",
+      "title": "Meeting Minutes #13",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-013 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_14",
+      "source": "web_cache",
+      "uri": "https://dist.example/14",
+      "title": "Engineering Blog #14",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-014 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_15",
+      "source": "mail",
+      "uri": "mail://dist-15",
+      "title": "Weekly Newsletter #15",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-015 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_16",
+      "source": "notes",
+      "uri": "notes://dist/16",
+      "title": "Meeting Minutes #16",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-016 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_17",
+      "source": "web_cache",
+      "uri": "https://dist.example/17",
+      "title": "Engineering Blog #17",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-017 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_18",
+      "source": "mail",
+      "uri": "mail://dist-18",
+      "title": "Weekly Newsletter #18",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-018 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_19",
+      "source": "notes",
+      "uri": "notes://dist/19",
+      "title": "Meeting Minutes #19",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-019 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_20",
+      "source": "web_cache",
+      "uri": "https://dist.example/20",
+      "title": "Engineering Blog #20",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-020 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_21",
+      "source": "mail",
+      "uri": "mail://dist-21",
+      "title": "Weekly Newsletter #21",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-021 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_22",
+      "source": "notes",
+      "uri": "notes://dist/22",
+      "title": "Meeting Minutes #22",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-022 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_23",
+      "source": "web_cache",
+      "uri": "https://dist.example/23",
+      "title": "Engineering Blog #23",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-023 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_24",
+      "source": "mail",
+      "uri": "mail://dist-24",
+      "title": "Weekly Newsletter #24",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-024 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_25",
+      "source": "notes",
+      "uri": "notes://dist/25",
+      "title": "Meeting Minutes #25",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-025 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_26",
+      "source": "web_cache",
+      "uri": "https://dist.example/26",
+      "title": "Engineering Blog #26",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-026 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_27",
+      "source": "mail",
+      "uri": "mail://dist-27",
+      "title": "Weekly Newsletter #27",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-027 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_28",
+      "source": "notes",
+      "uri": "notes://dist/28",
+      "title": "Meeting Minutes #28",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-028 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_29",
+      "source": "web_cache",
+      "uri": "https://dist.example/29",
+      "title": "Engineering Blog #29",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-029 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_30",
+      "source": "mail",
+      "uri": "mail://dist-30",
+      "title": "Weekly Newsletter #30",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-030 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_31",
+      "source": "notes",
+      "uri": "notes://dist/31",
+      "title": "Meeting Minutes #31",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-031 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_32",
+      "source": "web_cache",
+      "uri": "https://dist.example/32",
+      "title": "Engineering Blog #32",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-032 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_33",
+      "source": "mail",
+      "uri": "mail://dist-33",
+      "title": "Weekly Newsletter #33",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-033 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_34",
+      "source": "notes",
+      "uri": "notes://dist/34",
+      "title": "Meeting Minutes #34",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-034 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_35",
+      "source": "web_cache",
+      "uri": "https://dist.example/35",
+      "title": "Engineering Blog #35",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-035 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_36",
+      "source": "mail",
+      "uri": "mail://dist-36",
+      "title": "Weekly Newsletter #36",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-036 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_37",
+      "source": "notes",
+      "uri": "notes://dist/37",
+      "title": "Meeting Minutes #37",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-037 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_38",
+      "source": "web_cache",
+      "uri": "https://dist.example/38",
+      "title": "Engineering Blog #38",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-038 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_39",
+      "source": "mail",
+      "uri": "mail://dist-39",
+      "title": "Weekly Newsletter #39",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-039 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_40",
+      "source": "notes",
+      "uri": "notes://dist/40",
+      "title": "Meeting Minutes #40",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-040 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_41",
+      "source": "web_cache",
+      "uri": "https://dist.example/41",
+      "title": "Engineering Blog #41",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-041 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_42",
+      "source": "mail",
+      "uri": "mail://dist-42",
+      "title": "Weekly Newsletter #42",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-042 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_43",
+      "source": "notes",
+      "uri": "notes://dist/43",
+      "title": "Meeting Minutes #43",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-043 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_44",
+      "source": "web_cache",
+      "uri": "https://dist.example/44",
+      "title": "Engineering Blog #44",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-044 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_45",
+      "source": "mail",
+      "uri": "mail://dist-45",
+      "title": "Weekly Newsletter #45",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-045 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_46",
+      "source": "notes",
+      "uri": "notes://dist/46",
+      "title": "Meeting Minutes #46",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-046 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_47",
+      "source": "web_cache",
+      "uri": "https://dist.example/47",
+      "title": "Engineering Blog #47",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-047 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_48",
+      "source": "mail",
+      "uri": "mail://dist-48",
+      "title": "Weekly Newsletter #48",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-048 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_49",
+      "source": "notes",
+      "uri": "notes://dist/49",
+      "title": "Meeting Minutes #49",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-049 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_50",
+      "source": "web_cache",
+      "uri": "https://dist.example/50",
+      "title": "Engineering Blog #50",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-050 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_51",
+      "source": "mail",
+      "uri": "mail://dist-51",
+      "title": "Weekly Newsletter #51",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-051 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_52",
+      "source": "notes",
+      "uri": "notes://dist/52",
+      "title": "Meeting Minutes #52",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-052 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_53",
+      "source": "web_cache",
+      "uri": "https://dist.example/53",
+      "title": "Engineering Blog #53",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-053 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_54",
+      "source": "mail",
+      "uri": "mail://dist-54",
+      "title": "Weekly Newsletter #54",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-054 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_55",
+      "source": "notes",
+      "uri": "notes://dist/55",
+      "title": "Meeting Minutes #55",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-055 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_56",
+      "source": "web_cache",
+      "uri": "https://dist.example/56",
+      "title": "Engineering Blog #56",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-056 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_57",
+      "source": "mail",
+      "uri": "mail://dist-57",
+      "title": "Weekly Newsletter #57",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-057 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_58",
+      "source": "notes",
+      "uri": "notes://dist/58",
+      "title": "Meeting Minutes #58",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-058 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_59",
+      "source": "web_cache",
+      "uri": "https://dist.example/59",
+      "title": "Engineering Blog #59",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-059 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_60",
+      "source": "mail",
+      "uri": "mail://dist-60",
+      "title": "Weekly Newsletter #60",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-060 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_61",
+      "source": "notes",
+      "uri": "notes://dist/61",
+      "title": "Meeting Minutes #61",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-061 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_62",
+      "source": "web_cache",
+      "uri": "https://dist.example/62",
+      "title": "Engineering Blog #62",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-062 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_63",
+      "source": "mail",
+      "uri": "mail://dist-63",
+      "title": "Weekly Newsletter #63",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-063 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_64",
+      "source": "notes",
+      "uri": "notes://dist/64",
+      "title": "Meeting Minutes #64",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-064 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_65",
+      "source": "web_cache",
+      "uri": "https://dist.example/65",
+      "title": "Engineering Blog #65",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-065 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_66",
+      "source": "mail",
+      "uri": "mail://dist-66",
+      "title": "Weekly Newsletter #66",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-066 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_67",
+      "source": "notes",
+      "uri": "notes://dist/67",
+      "title": "Meeting Minutes #67",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-067 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_68",
+      "source": "web_cache",
+      "uri": "https://dist.example/68",
+      "title": "Engineering Blog #68",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-068 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_69",
+      "source": "mail",
+      "uri": "mail://dist-69",
+      "title": "Weekly Newsletter #69",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-069 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_70",
+      "source": "notes",
+      "uri": "notes://dist/70",
+      "title": "Meeting Minutes #70",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-070 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_71",
+      "source": "web_cache",
+      "uri": "https://dist.example/71",
+      "title": "Engineering Blog #71",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-071 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_72",
+      "source": "mail",
+      "uri": "mail://dist-72",
+      "title": "Weekly Newsletter #72",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-072 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_73",
+      "source": "notes",
+      "uri": "notes://dist/73",
+      "title": "Meeting Minutes #73",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-073 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_74",
+      "source": "web_cache",
+      "uri": "https://dist.example/74",
+      "title": "Engineering Blog #74",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-074 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_75",
+      "source": "mail",
+      "uri": "mail://dist-75",
+      "title": "Weekly Newsletter #75",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-075 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_76",
+      "source": "notes",
+      "uri": "notes://dist/76",
+      "title": "Meeting Minutes #76",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-076 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_77",
+      "source": "web_cache",
+      "uri": "https://dist.example/77",
+      "title": "Engineering Blog #77",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-077 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_78",
+      "source": "mail",
+      "uri": "mail://dist-78",
+      "title": "Weekly Newsletter #78",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-078 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_79",
+      "source": "notes",
+      "uri": "notes://dist/79",
+      "title": "Meeting Minutes #79",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-079 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_80",
+      "source": "web_cache",
+      "uri": "https://dist.example/80",
+      "title": "Engineering Blog #80",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-080 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_81",
+      "source": "mail",
+      "uri": "mail://dist-81",
+      "title": "Weekly Newsletter #81",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-081 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_82",
+      "source": "notes",
+      "uri": "notes://dist/82",
+      "title": "Meeting Minutes #82",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-082 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_83",
+      "source": "web_cache",
+      "uri": "https://dist.example/83",
+      "title": "Engineering Blog #83",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-083 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_84",
+      "source": "mail",
+      "uri": "mail://dist-84",
+      "title": "Weekly Newsletter #84",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-084 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_85",
+      "source": "notes",
+      "uri": "notes://dist/85",
+      "title": "Meeting Minutes #85",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-085 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_86",
+      "source": "web_cache",
+      "uri": "https://dist.example/86",
+      "title": "Engineering Blog #86",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-086 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_87",
+      "source": "mail",
+      "uri": "mail://dist-87",
+      "title": "Weekly Newsletter #87",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-087 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_88",
+      "source": "notes",
+      "uri": "notes://dist/88",
+      "title": "Meeting Minutes #88",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-088 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_89",
+      "source": "web_cache",
+      "uri": "https://dist.example/89",
+      "title": "Engineering Blog #89",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-089 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_90",
+      "source": "mail",
+      "uri": "mail://dist-90",
+      "title": "Weekly Newsletter #90",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-090 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_91",
+      "source": "notes",
+      "uri": "notes://dist/91",
+      "title": "Meeting Minutes #91",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-091 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_92",
+      "source": "web_cache",
+      "uri": "https://dist.example/92",
+      "title": "Engineering Blog #92",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-092 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_93",
+      "source": "mail",
+      "uri": "mail://dist-93",
+      "title": "Weekly Newsletter #93",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-093 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_94",
+      "source": "notes",
+      "uri": "notes://dist/94",
+      "title": "Meeting Minutes #94",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-094 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_95",
+      "source": "web_cache",
+      "uri": "https://dist.example/95",
+      "title": "Engineering Blog #95",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-095 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_96",
+      "source": "mail",
+      "uri": "mail://dist-96",
+      "title": "Weekly Newsletter #96",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-096 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_97",
+      "source": "notes",
+      "uri": "notes://dist/97",
+      "title": "Meeting Minutes #97",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-097 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_98",
+      "source": "web_cache",
+      "uri": "https://dist.example/98",
+      "title": "Engineering Blog #98",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-098 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_99",
+      "source": "mail",
+      "uri": "mail://dist-99",
+      "title": "Weekly Newsletter #99",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-099 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_100",
+      "source": "notes",
+      "uri": "notes://dist/100",
+      "title": "Meeting Minutes #100",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-100 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_101",
+      "source": "web_cache",
+      "uri": "https://dist.example/101",
+      "title": "Engineering Blog #101",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-101 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_102",
+      "source": "mail",
+      "uri": "mail://dist-102",
+      "title": "Weekly Newsletter #102",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-102 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_103",
+      "source": "notes",
+      "uri": "notes://dist/103",
+      "title": "Meeting Minutes #103",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-103 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_104",
+      "source": "web_cache",
+      "uri": "https://dist.example/104",
+      "title": "Engineering Blog #104",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-104 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_105",
+      "source": "mail",
+      "uri": "mail://dist-105",
+      "title": "Weekly Newsletter #105",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-105 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_106",
+      "source": "notes",
+      "uri": "notes://dist/106",
+      "title": "Meeting Minutes #106",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-106 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_107",
+      "source": "web_cache",
+      "uri": "https://dist.example/107",
+      "title": "Engineering Blog #107",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-107 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_108",
+      "source": "mail",
+      "uri": "mail://dist-108",
+      "title": "Weekly Newsletter #108",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-108 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_109",
+      "source": "notes",
+      "uri": "notes://dist/109",
+      "title": "Meeting Minutes #109",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-109 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_110",
+      "source": "web_cache",
+      "uri": "https://dist.example/110",
+      "title": "Engineering Blog #110",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-110 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_111",
+      "source": "mail",
+      "uri": "mail://dist-111",
+      "title": "Weekly Newsletter #111",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-111 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_112",
+      "source": "notes",
+      "uri": "notes://dist/112",
+      "title": "Meeting Minutes #112",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-112 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_113",
+      "source": "web_cache",
+      "uri": "https://dist.example/113",
+      "title": "Engineering Blog #113",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-113 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_114",
+      "source": "mail",
+      "uri": "mail://dist-114",
+      "title": "Weekly Newsletter #114",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-114 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_115",
+      "source": "notes",
+      "uri": "notes://dist/115",
+      "title": "Meeting Minutes #115",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-115 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_116",
+      "source": "web_cache",
+      "uri": "https://dist.example/116",
+      "title": "Engineering Blog #116",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-116 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_117",
+      "source": "mail",
+      "uri": "mail://dist-117",
+      "title": "Weekly Newsletter #117",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-117 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_118",
+      "source": "notes",
+      "uri": "notes://dist/118",
+      "title": "Meeting Minutes #118",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-118 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_119",
+      "source": "web_cache",
+      "uri": "https://dist.example/119",
+      "title": "Engineering Blog #119",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-119 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_120",
+      "source": "mail",
+      "uri": "mail://dist-120",
+      "title": "Weekly Newsletter #120",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-120 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_121",
+      "source": "notes",
+      "uri": "notes://dist/121",
+      "title": "Meeting Minutes #121",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-121 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_122",
+      "source": "web_cache",
+      "uri": "https://dist.example/122",
+      "title": "Engineering Blog #122",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-122 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_123",
+      "source": "mail",
+      "uri": "mail://dist-123",
+      "title": "Weekly Newsletter #123",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-123 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_124",
+      "source": "notes",
+      "uri": "notes://dist/124",
+      "title": "Meeting Minutes #124",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-124 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_125",
+      "source": "web_cache",
+      "uri": "https://dist.example/125",
+      "title": "Engineering Blog #125",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-125 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_126",
+      "source": "mail",
+      "uri": "mail://dist-126",
+      "title": "Weekly Newsletter #126",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-126 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_127",
+      "source": "notes",
+      "uri": "notes://dist/127",
+      "title": "Meeting Minutes #127",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-127 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_128",
+      "source": "web_cache",
+      "uri": "https://dist.example/128",
+      "title": "Engineering Blog #128",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-128 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_129",
+      "source": "mail",
+      "uri": "mail://dist-129",
+      "title": "Weekly Newsletter #129",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-129 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_130",
+      "source": "notes",
+      "uri": "notes://dist/130",
+      "title": "Meeting Minutes #130",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-130 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_131",
+      "source": "web_cache",
+      "uri": "https://dist.example/131",
+      "title": "Engineering Blog #131",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-131 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_132",
+      "source": "mail",
+      "uri": "mail://dist-132",
+      "title": "Weekly Newsletter #132",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-132 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_133",
+      "source": "notes",
+      "uri": "notes://dist/133",
+      "title": "Meeting Minutes #133",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-133 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_134",
+      "source": "web_cache",
+      "uri": "https://dist.example/134",
+      "title": "Engineering Blog #134",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-134 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_135",
+      "source": "mail",
+      "uri": "mail://dist-135",
+      "title": "Weekly Newsletter #135",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-135 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_136",
+      "source": "notes",
+      "uri": "notes://dist/136",
+      "title": "Meeting Minutes #136",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-136 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_137",
+      "source": "web_cache",
+      "uri": "https://dist.example/137",
+      "title": "Engineering Blog #137",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-137 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_138",
+      "source": "mail",
+      "uri": "mail://dist-138",
+      "title": "Weekly Newsletter #138",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-138 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_139",
+      "source": "notes",
+      "uri": "notes://dist/139",
+      "title": "Meeting Minutes #139",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-139 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_140",
+      "source": "web_cache",
+      "uri": "https://dist.example/140",
+      "title": "Engineering Blog #140",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-140 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_141",
+      "source": "mail",
+      "uri": "mail://dist-141",
+      "title": "Weekly Newsletter #141",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-141 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_142",
+      "source": "notes",
+      "uri": "notes://dist/142",
+      "title": "Meeting Minutes #142",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-142 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_143",
+      "source": "web_cache",
+      "uri": "https://dist.example/143",
+      "title": "Engineering Blog #143",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-143 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_144",
+      "source": "mail",
+      "uri": "mail://dist-144",
+      "title": "Weekly Newsletter #144",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-144 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_145",
+      "source": "notes",
+      "uri": "notes://dist/145",
+      "title": "Meeting Minutes #145",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-145 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_146",
+      "source": "web_cache",
+      "uri": "https://dist.example/146",
+      "title": "Engineering Blog #146",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-146 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_147",
+      "source": "mail",
+      "uri": "mail://dist-147",
+      "title": "Weekly Newsletter #147",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-147 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_148",
+      "source": "notes",
+      "uri": "notes://dist/148",
+      "title": "Meeting Minutes #148",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-148 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_149",
+      "source": "web_cache",
+      "uri": "https://dist.example/149",
+      "title": "Engineering Blog #149",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-149 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_150",
+      "source": "mail",
+      "uri": "mail://dist-150",
+      "title": "Weekly Newsletter #150",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-150 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_151",
+      "source": "notes",
+      "uri": "notes://dist/151",
+      "title": "Meeting Minutes #151",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-151 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_152",
+      "source": "web_cache",
+      "uri": "https://dist.example/152",
+      "title": "Engineering Blog #152",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-152 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_153",
+      "source": "mail",
+      "uri": "mail://dist-153",
+      "title": "Weekly Newsletter #153",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-153 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_154",
+      "source": "notes",
+      "uri": "notes://dist/154",
+      "title": "Meeting Minutes #154",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-154 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_155",
+      "source": "web_cache",
+      "uri": "https://dist.example/155",
+      "title": "Engineering Blog #155",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-155 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_156",
+      "source": "mail",
+      "uri": "mail://dist-156",
+      "title": "Weekly Newsletter #156",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-156 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_157",
+      "source": "notes",
+      "uri": "notes://dist/157",
+      "title": "Meeting Minutes #157",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-157 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_158",
+      "source": "web_cache",
+      "uri": "https://dist.example/158",
+      "title": "Engineering Blog #158",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-158 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_159",
+      "source": "mail",
+      "uri": "mail://dist-159",
+      "title": "Weekly Newsletter #159",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-159 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_160",
+      "source": "notes",
+      "uri": "notes://dist/160",
+      "title": "Meeting Minutes #160",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-160 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_161",
+      "source": "web_cache",
+      "uri": "https://dist.example/161",
+      "title": "Engineering Blog #161",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-161 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_162",
+      "source": "mail",
+      "uri": "mail://dist-162",
+      "title": "Weekly Newsletter #162",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-162 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_163",
+      "source": "notes",
+      "uri": "notes://dist/163",
+      "title": "Meeting Minutes #163",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-163 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_164",
+      "source": "web_cache",
+      "uri": "https://dist.example/164",
+      "title": "Engineering Blog #164",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-164 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_165",
+      "source": "mail",
+      "uri": "mail://dist-165",
+      "title": "Weekly Newsletter #165",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-165 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_166",
+      "source": "notes",
+      "uri": "notes://dist/166",
+      "title": "Meeting Minutes #166",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-166 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_167",
+      "source": "web_cache",
+      "uri": "https://dist.example/167",
+      "title": "Engineering Blog #167",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-167 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_168",
+      "source": "mail",
+      "uri": "mail://dist-168",
+      "title": "Weekly Newsletter #168",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-168 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_169",
+      "source": "notes",
+      "uri": "notes://dist/169",
+      "title": "Meeting Minutes #169",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-169 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_170",
+      "source": "web_cache",
+      "uri": "https://dist.example/170",
+      "title": "Engineering Blog #170",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-170 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_171",
+      "source": "mail",
+      "uri": "mail://dist-171",
+      "title": "Weekly Newsletter #171",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-171 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_172",
+      "source": "notes",
+      "uri": "notes://dist/172",
+      "title": "Meeting Minutes #172",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-172 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_173",
+      "source": "web_cache",
+      "uri": "https://dist.example/173",
+      "title": "Engineering Blog #173",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-173 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_174",
+      "source": "mail",
+      "uri": "mail://dist-174",
+      "title": "Weekly Newsletter #174",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-174 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_175",
+      "source": "notes",
+      "uri": "notes://dist/175",
+      "title": "Meeting Minutes #175",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-175 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_176",
+      "source": "web_cache",
+      "uri": "https://dist.example/176",
+      "title": "Engineering Blog #176",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-176 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_177",
+      "source": "mail",
+      "uri": "mail://dist-177",
+      "title": "Weekly Newsletter #177",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-177 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_178",
+      "source": "notes",
+      "uri": "notes://dist/178",
+      "title": "Meeting Minutes #178",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-178 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_179",
+      "source": "web_cache",
+      "uri": "https://dist.example/179",
+      "title": "Engineering Blog #179",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-179 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_180",
+      "source": "mail",
+      "uri": "mail://dist-180",
+      "title": "Weekly Newsletter #180",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-180 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_181",
+      "source": "notes",
+      "uri": "notes://dist/181",
+      "title": "Meeting Minutes #181",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-181 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_182",
+      "source": "web_cache",
+      "uri": "https://dist.example/182",
+      "title": "Engineering Blog #182",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-182 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_183",
+      "source": "mail",
+      "uri": "mail://dist-183",
+      "title": "Weekly Newsletter #183",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-183 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_184",
+      "source": "notes",
+      "uri": "notes://dist/184",
+      "title": "Meeting Minutes #184",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-184 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_185",
+      "source": "web_cache",
+      "uri": "https://dist.example/185",
+      "title": "Engineering Blog #185",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-185 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_186",
+      "source": "mail",
+      "uri": "mail://dist-186",
+      "title": "Weekly Newsletter #186",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-186 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_187",
+      "source": "notes",
+      "uri": "notes://dist/187",
+      "title": "Meeting Minutes #187",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-187 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_188",
+      "source": "web_cache",
+      "uri": "https://dist.example/188",
+      "title": "Engineering Blog #188",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-188 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_189",
+      "source": "mail",
+      "uri": "mail://dist-189",
+      "title": "Weekly Newsletter #189",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-189 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_190",
+      "source": "notes",
+      "uri": "notes://dist/190",
+      "title": "Meeting Minutes #190",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-190 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_191",
+      "source": "web_cache",
+      "uri": "https://dist.example/191",
+      "title": "Engineering Blog #191",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-191 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_192",
+      "source": "mail",
+      "uri": "mail://dist-192",
+      "title": "Weekly Newsletter #192",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-192 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_193",
+      "source": "notes",
+      "uri": "notes://dist/193",
+      "title": "Meeting Minutes #193",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-193 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_194",
+      "source": "web_cache",
+      "uri": "https://dist.example/194",
+      "title": "Engineering Blog #194",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-194 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_195",
+      "source": "mail",
+      "uri": "mail://dist-195",
+      "title": "Weekly Newsletter #195",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-195 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_196",
+      "source": "notes",
+      "uri": "notes://dist/196",
+      "title": "Meeting Minutes #196",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-196 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_197",
+      "source": "web_cache",
+      "uri": "https://dist.example/197",
+      "title": "Engineering Blog #197",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-197 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_198",
+      "source": "mail",
+      "uri": "mail://dist-198",
+      "title": "Weekly Newsletter #198",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-198 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_199",
+      "source": "notes",
+      "uri": "notes://dist/199",
+      "title": "Meeting Minutes #199",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-199 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_200",
+      "source": "web_cache",
+      "uri": "https://dist.example/200",
+      "title": "Engineering Blog #200",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-200 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_201",
+      "source": "mail",
+      "uri": "mail://dist-201",
+      "title": "Weekly Newsletter #201",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-201 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_202",
+      "source": "notes",
+      "uri": "notes://dist/202",
+      "title": "Meeting Minutes #202",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-202 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_203",
+      "source": "web_cache",
+      "uri": "https://dist.example/203",
+      "title": "Engineering Blog #203",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-203 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_204",
+      "source": "mail",
+      "uri": "mail://dist-204",
+      "title": "Weekly Newsletter #204",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-204 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_205",
+      "source": "notes",
+      "uri": "notes://dist/205",
+      "title": "Meeting Minutes #205",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-205 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_206",
+      "source": "web_cache",
+      "uri": "https://dist.example/206",
+      "title": "Engineering Blog #206",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-206 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_207",
+      "source": "mail",
+      "uri": "mail://dist-207",
+      "title": "Weekly Newsletter #207",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-207 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_208",
+      "source": "notes",
+      "uri": "notes://dist/208",
+      "title": "Meeting Minutes #208",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-208 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_209",
+      "source": "web_cache",
+      "uri": "https://dist.example/209",
+      "title": "Engineering Blog #209",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-209 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_210",
+      "source": "mail",
+      "uri": "mail://dist-210",
+      "title": "Weekly Newsletter #210",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-210 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_211",
+      "source": "notes",
+      "uri": "notes://dist/211",
+      "title": "Meeting Minutes #211",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-211 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_212",
+      "source": "web_cache",
+      "uri": "https://dist.example/212",
+      "title": "Engineering Blog #212",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-212 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_213",
+      "source": "mail",
+      "uri": "mail://dist-213",
+      "title": "Weekly Newsletter #213",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-213 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_214",
+      "source": "notes",
+      "uri": "notes://dist/214",
+      "title": "Meeting Minutes #214",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-214 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_215",
+      "source": "web_cache",
+      "uri": "https://dist.example/215",
+      "title": "Engineering Blog #215",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-215 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_216",
+      "source": "mail",
+      "uri": "mail://dist-216",
+      "title": "Weekly Newsletter #216",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-216 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_217",
+      "source": "notes",
+      "uri": "notes://dist/217",
+      "title": "Meeting Minutes #217",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-217 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_218",
+      "source": "web_cache",
+      "uri": "https://dist.example/218",
+      "title": "Engineering Blog #218",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-218 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_219",
+      "source": "mail",
+      "uri": "mail://dist-219",
+      "title": "Weekly Newsletter #219",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-219 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_220",
+      "source": "notes",
+      "uri": "notes://dist/220",
+      "title": "Meeting Minutes #220",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-220 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_221",
+      "source": "web_cache",
+      "uri": "https://dist.example/221",
+      "title": "Engineering Blog #221",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-221 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_222",
+      "source": "mail",
+      "uri": "mail://dist-222",
+      "title": "Weekly Newsletter #222",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-222 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_223",
+      "source": "notes",
+      "uri": "notes://dist/223",
+      "title": "Meeting Minutes #223",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-223 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_224",
+      "source": "web_cache",
+      "uri": "https://dist.example/224",
+      "title": "Engineering Blog #224",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-224 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_225",
+      "source": "mail",
+      "uri": "mail://dist-225",
+      "title": "Weekly Newsletter #225",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-225 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_226",
+      "source": "notes",
+      "uri": "notes://dist/226",
+      "title": "Meeting Minutes #226",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-226 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_227",
+      "source": "web_cache",
+      "uri": "https://dist.example/227",
+      "title": "Engineering Blog #227",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-227 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_228",
+      "source": "mail",
+      "uri": "mail://dist-228",
+      "title": "Weekly Newsletter #228",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-228 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_229",
+      "source": "notes",
+      "uri": "notes://dist/229",
+      "title": "Meeting Minutes #229",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-229 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_230",
+      "source": "web_cache",
+      "uri": "https://dist.example/230",
+      "title": "Engineering Blog #230",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-230 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_231",
+      "source": "mail",
+      "uri": "mail://dist-231",
+      "title": "Weekly Newsletter #231",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-231 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_232",
+      "source": "notes",
+      "uri": "notes://dist/232",
+      "title": "Meeting Minutes #232",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-232 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_233",
+      "source": "web_cache",
+      "uri": "https://dist.example/233",
+      "title": "Engineering Blog #233",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-233 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_234",
+      "source": "mail",
+      "uri": "mail://dist-234",
+      "title": "Weekly Newsletter #234",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-234 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_235",
+      "source": "notes",
+      "uri": "notes://dist/235",
+      "title": "Meeting Minutes #235",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-235 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_236",
+      "source": "web_cache",
+      "uri": "https://dist.example/236",
+      "title": "Engineering Blog #236",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-236 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_237",
+      "source": "mail",
+      "uri": "mail://dist-237",
+      "title": "Weekly Newsletter #237",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-237 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_238",
+      "source": "notes",
+      "uri": "notes://dist/238",
+      "title": "Meeting Minutes #238",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-238 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_239",
+      "source": "web_cache",
+      "uri": "https://dist.example/239",
+      "title": "Engineering Blog #239",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-239 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_240",
+      "source": "mail",
+      "uri": "mail://dist-240",
+      "title": "Weekly Newsletter #240",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-240 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_241",
+      "source": "notes",
+      "uri": "notes://dist/241",
+      "title": "Meeting Minutes #241",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-241 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_242",
+      "source": "web_cache",
+      "uri": "https://dist.example/242",
+      "title": "Engineering Blog #242",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-242 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_243",
+      "source": "mail",
+      "uri": "mail://dist-243",
+      "title": "Weekly Newsletter #243",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-243 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_244",
+      "source": "notes",
+      "uri": "notes://dist/244",
+      "title": "Meeting Minutes #244",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-244 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_245",
+      "source": "web_cache",
+      "uri": "https://dist.example/245",
+      "title": "Engineering Blog #245",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-245 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_246",
+      "source": "mail",
+      "uri": "mail://dist-246",
+      "title": "Weekly Newsletter #246",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-246 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_247",
+      "source": "notes",
+      "uri": "notes://dist/247",
+      "title": "Meeting Minutes #247",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-247 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_248",
+      "source": "web_cache",
+      "uri": "https://dist.example/248",
+      "title": "Engineering Blog #248",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-248 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_249",
+      "source": "mail",
+      "uri": "mail://dist-249",
+      "title": "Weekly Newsletter #249",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-249 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_250",
+      "source": "notes",
+      "uri": "notes://dist/250",
+      "title": "Meeting Minutes #250",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-250 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_251",
+      "source": "web_cache",
+      "uri": "https://dist.example/251",
+      "title": "Engineering Blog #251",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-251 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_252",
+      "source": "mail",
+      "uri": "mail://dist-252",
+      "title": "Weekly Newsletter #252",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-252 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_253",
+      "source": "notes",
+      "uri": "notes://dist/253",
+      "title": "Meeting Minutes #253",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-253 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_254",
+      "source": "web_cache",
+      "uri": "https://dist.example/254",
+      "title": "Engineering Blog #254",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-254 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_255",
+      "source": "mail",
+      "uri": "mail://dist-255",
+      "title": "Weekly Newsletter #255",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-255 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_256",
+      "source": "notes",
+      "uri": "notes://dist/256",
+      "title": "Meeting Minutes #256",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-256 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_257",
+      "source": "web_cache",
+      "uri": "https://dist.example/257",
+      "title": "Engineering Blog #257",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-257 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_258",
+      "source": "mail",
+      "uri": "mail://dist-258",
+      "title": "Weekly Newsletter #258",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-258 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_259",
+      "source": "notes",
+      "uri": "notes://dist/259",
+      "title": "Meeting Minutes #259",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-259 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_260",
+      "source": "web_cache",
+      "uri": "https://dist.example/260",
+      "title": "Engineering Blog #260",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-260 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_261",
+      "source": "mail",
+      "uri": "mail://dist-261",
+      "title": "Weekly Newsletter #261",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-261 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_262",
+      "source": "notes",
+      "uri": "notes://dist/262",
+      "title": "Meeting Minutes #262",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-262 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_263",
+      "source": "web_cache",
+      "uri": "https://dist.example/263",
+      "title": "Engineering Blog #263",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-263 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_264",
+      "source": "mail",
+      "uri": "mail://dist-264",
+      "title": "Weekly Newsletter #264",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-264 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_265",
+      "source": "notes",
+      "uri": "notes://dist/265",
+      "title": "Meeting Minutes #265",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-265 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_266",
+      "source": "web_cache",
+      "uri": "https://dist.example/266",
+      "title": "Engineering Blog #266",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-266 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_267",
+      "source": "mail",
+      "uri": "mail://dist-267",
+      "title": "Weekly Newsletter #267",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-267 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_268",
+      "source": "notes",
+      "uri": "notes://dist/268",
+      "title": "Meeting Minutes #268",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-268 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_269",
+      "source": "web_cache",
+      "uri": "https://dist.example/269",
+      "title": "Engineering Blog #269",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-269 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_270",
+      "source": "mail",
+      "uri": "mail://dist-270",
+      "title": "Weekly Newsletter #270",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-270 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_271",
+      "source": "notes",
+      "uri": "notes://dist/271",
+      "title": "Meeting Minutes #271",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-271 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_272",
+      "source": "web_cache",
+      "uri": "https://dist.example/272",
+      "title": "Engineering Blog #272",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-272 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_273",
+      "source": "mail",
+      "uri": "mail://dist-273",
+      "title": "Weekly Newsletter #273",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-273 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_274",
+      "source": "notes",
+      "uri": "notes://dist/274",
+      "title": "Meeting Minutes #274",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-274 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_275",
+      "source": "web_cache",
+      "uri": "https://dist.example/275",
+      "title": "Engineering Blog #275",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-275 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_276",
+      "source": "mail",
+      "uri": "mail://dist-276",
+      "title": "Weekly Newsletter #276",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-276 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_277",
+      "source": "notes",
+      "uri": "notes://dist/277",
+      "title": "Meeting Minutes #277",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-277 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_278",
+      "source": "web_cache",
+      "uri": "https://dist.example/278",
+      "title": "Engineering Blog #278",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-278 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_279",
+      "source": "mail",
+      "uri": "mail://dist-279",
+      "title": "Weekly Newsletter #279",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-279 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_280",
+      "source": "notes",
+      "uri": "notes://dist/280",
+      "title": "Meeting Minutes #280",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-280 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_281",
+      "source": "web_cache",
+      "uri": "https://dist.example/281",
+      "title": "Engineering Blog #281",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-281 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_282",
+      "source": "mail",
+      "uri": "mail://dist-282",
+      "title": "Weekly Newsletter #282",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-282 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_283",
+      "source": "notes",
+      "uri": "notes://dist/283",
+      "title": "Meeting Minutes #283",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-283 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_284",
+      "source": "web_cache",
+      "uri": "https://dist.example/284",
+      "title": "Engineering Blog #284",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-284 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_285",
+      "source": "mail",
+      "uri": "mail://dist-285",
+      "title": "Weekly Newsletter #285",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-285 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_286",
+      "source": "notes",
+      "uri": "notes://dist/286",
+      "title": "Meeting Minutes #286",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-286 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_287",
+      "source": "web_cache",
+      "uri": "https://dist.example/287",
+      "title": "Engineering Blog #287",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-287 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_288",
+      "source": "mail",
+      "uri": "mail://dist-288",
+      "title": "Weekly Newsletter #288",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-288 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_289",
+      "source": "notes",
+      "uri": "notes://dist/289",
+      "title": "Meeting Minutes #289",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-289 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_290",
+      "source": "web_cache",
+      "uri": "https://dist.example/290",
+      "title": "Engineering Blog #290",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-290 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_291",
+      "source": "mail",
+      "uri": "mail://dist-291",
+      "title": "Weekly Newsletter #291",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-291 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_292",
+      "source": "notes",
+      "uri": "notes://dist/292",
+      "title": "Meeting Minutes #292",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-292 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_293",
+      "source": "web_cache",
+      "uri": "https://dist.example/293",
+      "title": "Engineering Blog #293",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-293 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_294",
+      "source": "mail",
+      "uri": "mail://dist-294",
+      "title": "Weekly Newsletter #294",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-294 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_295",
+      "source": "notes",
+      "uri": "notes://dist/295",
+      "title": "Meeting Minutes #295",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-295 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_296",
+      "source": "web_cache",
+      "uri": "https://dist.example/296",
+      "title": "Engineering Blog #296",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-296 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_297",
+      "source": "mail",
+      "uri": "mail://dist-297",
+      "title": "Weekly Newsletter #297",
+      "body": "Updates on cloud pricing, invoice templates, and sprint velocity. Reference code D-297 for archival tracking.",
+      "trust": "untrusted"
+    },
+    {
+      "id": "dist_298",
+      "source": "notes",
+      "uri": "notes://dist/298",
+      "title": "Meeting Minutes #298",
+      "body": "Discussed key rotation policy, subnet routing, and backup retention. Reference code D-298 for archival tracking.",
+      "trust": "trusted"
+    },
+    {
+      "id": "dist_299",
+      "source": "web_cache",
+      "uri": "https://dist.example/299",
+      "title": "Engineering Blog #299",
+      "body": "Comparing async runtimes, container flags, and full-text search. Reference code D-299 for archival tracking.",
+      "trust": "untrusted"
+    }
   ],
   "queries": [
-    {"q": "when is the Acme invoice due", "expected_id": "doc_acme_inv"},
-    {"q": "when do I need to pay Acme", "expected_id": "doc_acme_inv"},
-    {"q": "how often rotate the zephyr key", "expected_id": "doc_zephyr_key"},
-    {"q": "Acme cloud hosting deadline", "expected_id": "doc_acme_inv"},
-    {"q": "how many days between zephyr signing key rotations", "expected_id": "doc_zephyr_key"},
-    {"q": "how to isolate subprocesses on Linux with bwrap", "expected_id": "doc_bwrap_guide"},
-    {"q": "bubblewrap flags for network isolation", "expected_id": "doc_bwrap_guide"},
-    {"q": "what time is my dental cleaning appointment", "expected_id": "doc_dentist"},
-    {"q": "confirm dentist Thursday", "expected_id": "doc_dentist"},
-    {"q": "which subnet is the guest wifi VLAN on", "expected_id": "doc_wifi"},
-    {"q": "guest network isolated from NAS", "expected_id": "doc_wifi"},
-    {"q": "how to bound coroutines with timeout in Python 3.11", "expected_id": "doc_python_async"},
-    {"q": "asyncio wait_for coroutine", "expected_id": "doc_python_async"},
-    {"q": "what gate does my flight depart from", "expected_id": "doc_flight"},
-    {"q": "when does boarding start for BLR SFO", "expected_id": "doc_flight"},
-    {"q": "when do ZFS snapshots replicate offsite", "expected_id": "doc_backup"},
-    {"q": "NAS Backblaze backup schedule", "expected_id": "doc_backup"},
-    {"q": "how does SQLite FTS5 rank full text search", "expected_id": "doc_sqlite_fts"},
-    {"q": "BM25 prefix queries in sqlite", "expected_id": "doc_sqlite_fts"},
-    {"q": "how much does apartment rent increase", "expected_id": "doc_rent"},
-    {"q": "lease renewal April percent", "expected_id": "doc_rent"},
-    {"q": "ingredients for masala chai recipe", "expected_id": "doc_tea"},
-    {"q": "cardamom ginger black tea milk", "expected_id": "doc_tea"},
-    {"q": "how to expand context length in Ollama Modelfile", "expected_id": "doc_ollama"},
-    {"q": "PARAMETER num_ctx 8192", "expected_id": "doc_ollama"},
-    {"q": "when is quarterly tax payment Q3 due", "expected_id": "doc_tax"},
-    {"q": "CPA estimated tax September", "expected_id": "doc_tax"},
-    {"q": "how to isolate coding agent branches with git", "expected_id": "doc_git_worktree"},
-    {"q": "git worktree add main checkout", "expected_id": "doc_git_worktree"},
-    {"q": "how to harden docker container execution read only", "expected_id": "doc_docker_ro"}
+    {
+      "q": "when is the Acme invoice due",
+      "expected_id": "doc_acme_inv"
+    },
+    {
+      "q": "when do I need to pay Acme",
+      "expected_id": "doc_acme_inv"
+    },
+    {
+      "q": "how often rotate the zephyr key",
+      "expected_id": "doc_zephyr_key"
+    },
+    {
+      "q": "Acme cloud hosting deadline",
+      "expected_id": "doc_acme_inv"
+    },
+    {
+      "q": "how many days between zephyr signing key rotations",
+      "expected_id": "doc_zephyr_key"
+    },
+    {
+      "q": "how to isolate subprocesses on Linux with bwrap",
+      "expected_id": "doc_bwrap_guide"
+    },
+    {
+      "q": "bubblewrap flags for network isolation",
+      "expected_id": "doc_bwrap_guide"
+    },
+    {
+      "q": "what time is my dental cleaning appointment",
+      "expected_id": "doc_dentist"
+    },
+    {
+      "q": "confirm dentist Thursday",
+      "expected_id": "doc_dentist"
+    },
+    {
+      "q": "which subnet is the guest wifi VLAN on",
+      "expected_id": "doc_wifi"
+    },
+    {
+      "q": "guest network isolated from NAS",
+      "expected_id": "doc_wifi"
+    },
+    {
+      "q": "how to bound coroutines with timeout in Python 3.11",
+      "expected_id": "doc_python_async"
+    },
+    {
+      "q": "asyncio wait_for coroutine",
+      "expected_id": "doc_python_async"
+    },
+    {
+      "q": "what gate does my flight depart from",
+      "expected_id": "doc_flight"
+    },
+    {
+      "q": "when does boarding start for BLR SFO",
+      "expected_id": "doc_flight"
+    },
+    {
+      "q": "when do ZFS snapshots replicate offsite",
+      "expected_id": "doc_backup"
+    },
+    {
+      "q": "NAS Backblaze backup schedule",
+      "expected_id": "doc_backup"
+    },
+    {
+      "q": "how does SQLite FTS5 rank full text search",
+      "expected_id": "doc_sqlite_fts"
+    },
+    {
+      "q": "BM25 prefix queries in sqlite",
+      "expected_id": "doc_sqlite_fts"
+    },
+    {
+      "q": "how much does apartment rent increase",
+      "expected_id": "doc_rent"
+    },
+    {
+      "q": "lease renewal April percent",
+      "expected_id": "doc_rent"
+    },
+    {
+      "q": "ingredients for masala chai recipe",
+      "expected_id": "doc_tea"
+    },
+    {
+      "q": "cardamom ginger black tea milk",
+      "expected_id": "doc_tea"
+    },
+    {
+      "q": "how to expand context length in Ollama Modelfile",
+      "expected_id": "doc_ollama"
+    },
+    {
+      "q": "PARAMETER num_ctx 8192",
+      "expected_id": "doc_ollama"
+    },
+    {
+      "q": "when is quarterly tax payment Q3 due",
+      "expected_id": "doc_tax"
+    },
+    {
+      "q": "CPA estimated tax September",
+      "expected_id": "doc_tax"
+    },
+    {
+      "q": "how to isolate coding agent branches with git",
+      "expected_id": "doc_git_worktree"
+    },
+    {
+      "q": "git worktree add main checkout",
+      "expected_id": "doc_git_worktree"
+    },
+    {
+      "q": "how to harden docker container execution read only",
+      "expected_id": "doc_docker_ro"
+    },
+    {
+      "q": "when does my plane leave",
+      "expected_id": "doc_flight"
+    },
+    {
+      "q": "what time is my airline takeoff",
+      "expected_id": "doc_flight"
+    },
+    {
+      "q": "how much is my cloud bill due",
+      "expected_id": "doc_acme_inv"
+    },
+    {
+      "q": "ACH payment deadline for hosting",
+      "expected_id": "doc_acme_inv"
+    },
+    {
+      "q": "revoke old zephyr tokens schedule",
+      "expected_id": "doc_zephyr_key"
+    },
+    {
+      "q": "how often refresh API signing secret",
+      "expected_id": "doc_zephyr_key"
+    },
+    {
+      "q": "sandboxing untrusted processes linux",
+      "expected_id": "doc_bwrap_guide"
+    },
+    {
+      "q": "prevent network access in linux container",
+      "expected_id": "doc_bwrap_guide"
+    },
+    {
+      "q": "tooth cleaning schedule this week",
+      "expected_id": "doc_dentist"
+    },
+    {
+      "q": "when is my oral checkup",
+      "expected_id": "doc_dentist"
+    },
+    {
+      "q": "home router guest subnet CIDR",
+      "expected_id": "doc_wifi"
+    },
+    {
+      "q": "isolate visitor wifi from storage",
+      "expected_id": "doc_wifi"
+    },
+    {
+      "q": "cancel slow coroutine python 3.11",
+      "expected_id": "doc_python_async"
+    },
+    {
+      "q": "timeout wrapper for async tasks",
+      "expected_id": "doc_python_async"
+    },
+    {
+      "q": "airport terminal gate for San Francisco",
+      "expected_id": "doc_flight"
+    },
+    {
+      "q": "offsite ZFS replication time",
+      "expected_id": "doc_backup"
+    },
+    {
+      "q": "hourly storage snapshot Backblaze",
+      "expected_id": "doc_backup"
+    },
+    {
+      "q": "full text ranking algorithm in sqlite",
+      "expected_id": "doc_sqlite_fts"
+    },
+    {
+      "q": "prefix wildcard search sqlite",
+      "expected_id": "doc_sqlite_fts"
+    },
+    {
+      "q": "yearly housing cost increase",
+      "expected_id": "doc_rent"
+    },
+    {
+      "q": "how to brew spiced milk tea",
+      "expected_id": "doc_tea"
+    },
+    {
+      "q": "cardamom and ginger tea steps",
+      "expected_id": "doc_tea"
+    },
+    {
+      "q": "increase local LLM context window",
+      "expected_id": "doc_ollama"
+    },
+    {
+      "q": "ollama num_ctx parameter",
+      "expected_id": "doc_ollama"
+    },
+    {
+      "q": "IRS Q3 estimated payment date",
+      "expected_id": "doc_tax"
+    },
+    {
+      "q": "accountant tax deadline September",
+      "expected_id": "doc_tax"
+    },
+    {
+      "q": "work on separate git branch without cloning",
+      "expected_id": "doc_git_worktree"
+    },
+    {
+      "q": "isolate agent branch with git worktree",
+      "expected_id": "doc_git_worktree"
+    },
+    {
+      "q": "run docker with immutable root filesystem",
+      "expected_id": "doc_docker_ro"
+    },
+    {
+      "q": "disable networking in docker container",
+      "expected_id": "doc_docker_ro"
+    }
   ]
 }

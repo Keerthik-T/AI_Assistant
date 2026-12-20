@@ -57,6 +57,8 @@ class AgentTools:
         cfg=None,
         egress_gate=None,
         user_root=None,
+        summarize_fn=None,
+        ctx_len: int = 4096,
     ):
         # We lazily import guardrails to avoid circular imports if needed
         self.guardrails = None
@@ -65,6 +67,8 @@ class AgentTools:
         self.reminder_manager = reminder_manager
         self.user_root = user_root
         self._web_cache = None
+        self.summarize_fn = summarize_fn
+        self.ctx_len = int(ctx_len or 4096)
         from core.egress import EgressGate
 
         self.egress_gate = egress_gate or EgressGate.from_config(cfg)
@@ -80,7 +84,13 @@ class AgentTools:
         """Fetch a web page through the egress gate with readability extraction and offline cache."""
         from core.web_reader import fetch_page as _fetch_page
 
-        return _fetch_page(url, egress=self.egress_gate, cache=self._get_web_cache())
+        return _fetch_page(
+            url,
+            egress=self.egress_gate,
+            cache=self._get_web_cache(),
+            summarize_fn=self.summarize_fn,
+            ctx_len=self.ctx_len,
+        )
 
     def search_everything(self, query: str, source: str = "", limit: int = 8) -> str:
         """Search the per-user unified local index (notes, files, mail, projects, cached web pages)."""
@@ -160,11 +170,25 @@ class AgentTools:
         if store is None:
             return "Error: mail store requires a user_root."
         try:
-            rows = store.summarize_inbox(days=int(days or 7), unread_only=bool(unread_only))
+            rows = store.summarize_inbox(days=int(days or 7), unread_only=bool(unread_only), limit=200)
         finally:
             store.close()
         if not rows:
             return "No matching emails in local inbox."
+        if self.summarize_fn is not None:
+            from core.summarize import summarize_items
+
+            return summarize_items(
+                [
+                    {
+                        "id": r["message_id"],
+                        "text": f"From {r['sender']}: {r['subject']} - {r['body_text'][:200].strip()}",
+                    }
+                    for r in rows
+                ],
+                self.summarize_fn,
+                ctx_len=self.ctx_len,
+            )
         return "\n".join(
             f"- [{r['message_id']}] From {r['sender']}: {r['subject']} ({r['body_text'][:120].strip()})"
             for r in rows

@@ -563,13 +563,14 @@ class MailCalendarStore:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def summarize_inbox(self, days: int = 7, unread_only: bool = True) -> list[dict[str, Any]]:
+    def summarize_inbox(self, days: int = 7, unread_only: bool = True, limit: int = 200) -> list[dict[str, Any]]:
         cutoff = time.time() - max(1, int(days)) * 86400.0
         sql = "SELECT * FROM mail_messages WHERE folder != 'Drafts' AND received_at >= ? "
         params: list[Any] = [cutoff]
         if unread_only:
             sql += "AND unread = 1 "
-        sql += "ORDER BY received_at DESC LIMIT 50"
+        sql += "ORDER BY received_at DESC LIMIT ?"
+        params.append(max(1, int(limit)))
         with self._lock:
             rows = self._conn.execute(sql, tuple(params)).fetchall()
         return [dict(r) for r in rows]
@@ -612,3 +613,67 @@ class MailCalendarStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+
+def test_imap_connection(
+    host: str,
+    port: int,
+    username: str,
+    *,
+    user_id: str = "default",
+    use_ssl: bool = True,
+    starttls: bool = False,
+    allow_insecure: bool = False,
+) -> dict[str, Any]:
+    """Test IMAP login, LIST folders/special-use, UIDVALIDITY, and 1 header fetch without storing anything."""
+    if not use_ssl and not starttls and not allow_insecure:
+        raise PermissionError(
+            "Plaintext IMAP connection refused by default; use SSL/STARTTLS or set allow_insecure=True."
+        )
+    secret = get_mail_credential(user_id, username)
+    if not secret:
+        raise ValueError(f"No keyring credential stored for {user_id}:{username}")
+
+    if use_ssl:
+        client: imaplib.IMAP4 = imaplib.IMAP4_SSL(host, port, ssl_context=ssl.create_default_context())
+    else:
+        client = imaplib.IMAP4(host, port)
+        if starttls:
+            client.starttls(ssl_context=ssl.create_default_context())
+
+    folders: list[str] = []
+    uidvalidity = ""
+    total_messages = 0
+    sample_header_ok = False
+    try:
+        client.login(username, secret)
+        ltyp, ldata = client.list("", "*")
+        if ltyp == "OK" and ldata:
+            for item in ldata:
+                folders.append(item.decode("utf-8", errors="ignore") if isinstance(item, bytes) else str(item))
+
+        client.select("INBOX", readonly=True)
+        _, uv_data = client.response("UIDVALIDITY")
+        if uv_data:
+            uidvalidity = str(uv_data[0].decode() if isinstance(uv_data[0], bytes) else uv_data[0])
+
+        styp, sdata = client.uid("SEARCH", None, "ALL")
+        if styp == "OK" and sdata and sdata[0]:
+            uids = [int(u) for u in sdata[0].split() if u.isdigit()]
+            total_messages = len(uids)
+            if uids:
+                ftyp, _ = client.uid("FETCH", str(uids[-1]), "(BODY.PEEK[HEADER])")
+                sample_header_ok = ftyp == "OK"
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+    return {
+        "folders": folders,
+        "uidvalidity": uidvalidity,
+        "total_messages": total_messages,
+        "would_sync": min(total_messages, 50),
+        "sample_header_ok": sample_header_ok,
+    }

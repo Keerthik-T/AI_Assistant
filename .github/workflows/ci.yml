@@ -34,6 +34,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Check repository hygiene (no *.patch or >1MB tracked files)
+        run: |
+          python -c "import pathlib, subprocess, sys; files = subprocess.check_output(['git', 'ls-files'], text=True).splitlines(); bad = [f for f in files if f.endswith('.patch') or (pathlib.Path(f).is_file() and pathlib.Path(f).stat().st_size > 1048576)]; sys.exit(f'Hygiene failure: {bad}') if bad else print('Repo hygiene OK')"
+
       - name: Run headless test suite
         env:
           FURINAOS_REQUIRE_SANDBOX: ${{ runner.os == 'Linux' && 'bwrap' || (runner.os == 'macOS' && 'sandbox-exec' || '') }}

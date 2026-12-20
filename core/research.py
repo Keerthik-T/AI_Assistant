@@ -130,6 +130,8 @@ class ResearchStore:
         *,
         budgets: Optional[dict[str, Any]] = None,
         egress: Optional[EgressGate] = None,
+        summarize_fn: Optional[Any] = None,
+        ctx_len: int = 4096,
     ) -> dict[str, Any]:
         gate = egress or EgressGate()
         b = budgets or {}
@@ -208,9 +210,40 @@ class ResearchStore:
             except Exception as e:
                 source_results.append({"url": src, "status": "error", "detail": str(e)})
 
+        ok_count = sum(1 for r in source_results if r["status"] == "ok")
+        error_count = sum(1 for r in source_results if r["status"] == "error")
+        blocked_count = sum(1 for r in source_results if r["status"] == "blocked")
+
+        if ok_count == 0:
+            return {
+                "topic": topic,
+                "status": "failed",
+                "ok_count": 0,
+                "error_count": error_count,
+                "blocked_count": blocked_count,
+                "items": 0,
+                "sources": src_list,
+                "source_results": source_results,
+            }
+
+        status = "partial" if (error_count > 0 or blocked_count > 0) else "ok"
+
         now = time.time()
         iso = datetime.fromtimestamp(now, tz=timezone.utc).isoformat()
         lines = [f"# Research Digest: {topic}", f"Fetched: {iso}", f"Sources: {', '.join(src_list)}", ""]
+        if summarize_fn is not None and collected:
+            from core.summarize import summarize_items
+
+            summary_block = summarize_items(
+                [
+                    {"id": it["url"], "text": f"{it['title']} (fetched_at={it.get('fetched_at', iso)}): {it['summary']}"}
+                    for it in collected
+                ],
+                summarize_fn,
+                ctx_len=ctx_len,
+            )
+            lines.append(summary_block)
+            lines.append("")
         for i, it in enumerate(collected, 1):
             lines.append(
                 f"{i}. **{it['title']}** (source={it['source']} url={it['url']} fetched_at={it.get('fetched_at', iso)})\n"
@@ -257,7 +290,10 @@ class ResearchStore:
 
         return {
             "topic": topic,
-            "status": "ok",
+            "status": status,
+            "ok_count": ok_count,
+            "error_count": error_count,
+            "blocked_count": blocked_count,
             "items": len(collected),
             "sources": src_list,
             "source_results": source_results,

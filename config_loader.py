@@ -85,6 +85,9 @@ DEFAULT_CONFIG = {
     "history": {
         "retain_days": 0,
     },
+    "audit": {
+        "key_path": "",
+    },
 }
 
 _CONFIG_CACHE: Optional[dict] = None

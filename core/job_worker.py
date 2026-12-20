@@ -65,6 +65,25 @@ def execute_job(store: JobStore, job_id: str) -> int:
                     pid=0,
                 )
                 return 0
+            if meta.get("status") == "failed":
+                store.update_state(
+                    job_id,
+                    "failed",
+                    append_log=f"Research '{meta['topic']}' failed: all sources failed/blocked ({meta.get('source_results')}).",
+                    pid=0,
+                )
+                return 1
+            if meta.get("status") == "partial":
+                store.update_state(
+                    job_id,
+                    "partial",
+                    append_log=(
+                        f"Research digest '{meta['topic']}' partial: "
+                        f"ok={meta.get('ok_count')} error={meta.get('error_count')} blocked={meta.get('blocked_count')} ({meta['items']} items)."
+                    ),
+                    pid=0,
+                )
+                return 0
             store.update_state(
                 job_id,
                 "succeeded",

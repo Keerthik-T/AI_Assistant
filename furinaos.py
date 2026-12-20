@@ -74,7 +74,18 @@ def main(argv: list[str] | None = None) -> int:
     undo_p.add_argument("undo_id")
     undo_p.add_argument("--user", default="default")
 
-    sub.add_parser("doctor", help="Diagnose sandbox, network, model context, and component health")
+    doctor_p = sub.add_parser("doctor", help="Diagnose sandbox, network, model context, and component health")
+    doctor_p.add_argument("--strict", action="store_true", help="Exit non-zero on any warning")
+
+    mail_p = sub.add_parser("mail", help="Mail diagnostics")
+    mail_sub = mail_p.add_subparsers(dest="mail_cmd", required=True)
+    mail_tc = mail_sub.add_parser("test-connection", help="Test IMAP connection with keyring credential")
+    mail_tc.add_argument("--host", required=True)
+    mail_tc.add_argument("--port", type=int, default=993)
+    mail_tc.add_argument("--user", required=True, help="Mail username/address")
+    mail_tc.add_argument("--user-id", default="default", help="FurinaOS user_id for keyring lookup")
+    mail_tc.add_argument("--starttls", action="store_true")
+    mail_tc.add_argument("--allow-insecure", action="store_true")
 
     args = parser.parse_args(argv)
     if args.command == "fetch-models":
@@ -141,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         from config_loader import get_config
         from core.sandbox import probe_sandbox_capabilities
+        from paths import data_dir
 
         cfg = get_config()
         sb = cfg.get("sandbox") or {}
@@ -153,18 +165,54 @@ def main(argv: list[str] | None = None) -> int:
         emb_prov = str((cfg.get("embeddings") or {}).get("provider", "auto"))
         num_ctx = int(((cfg.get("llm") or {}).get("ollama") or {}).get("num_ctx", 4096))
         max_steps = int((cfg.get("agent") or {}).get("max_agent_steps", 5))
+        audit_key_path = str((cfg.get("audit") or {}).get("key_path") or "").strip()
 
+        has_warning = False
         print(f"Sandbox: backend={sb_backend} mode={sb_mode} net_enforced={net_ok} fs_confined={fs_ok}")
         print(f"Network: mode={net_mode} trusted_hosts={trusted}")
         print(f"Embeddings: provider={emb_prov}")
         print(f"Model limits: num_ctx={num_ctx} max_agent_steps={max_steps}")
         if num_ctx <= 4096 or max_steps <= 5:
-            print("Capability notice: num_ctx<=4096 or max_agent_steps<=5 may limit multi-step tasks.")
+            print("WARNING: num_ctx<=4096 or max_agent_steps<=5 may limit multi-step tasks.")
+            has_warning = True
+
+        users_dir = data_dir() / "users"
+        local_keys = list(users_dir.glob("*/audit.key")) if users_dir.exists() else []
+        if local_keys and not audit_key_path:
+            print(
+                "WARNING: Audit HMAC key is stored beside the audit log (tamper evidence is weakened); "
+                "use OS keyring or set audit.key_path."
+            )
+            has_warning = True
+
         blocking = sb_mode == "strict" and not (net_ok and fs_ok)
         if blocking:
             print("BLOCKING: sandbox.mode=strict cannot enforce full isolation on this host.")
             return 1
+        if getattr(args, "strict", False) and has_warning:
+            print("STRICT: exiting non-zero due to warnings.")
+            return 1
         print("Doctor status: OK")
+        return 0
+
+    if args.command == "mail" and args.mail_cmd == "test-connection":
+        from core.mail_calendar import test_imap_connection
+
+        use_ssl = not (args.starttls or args.allow_insecure)
+        info = test_imap_connection(
+            host=args.host,
+            port=args.port,
+            username=args.user,
+            user_id=args.user_id,
+            use_ssl=use_ssl,
+            starttls=args.starttls,
+            allow_insecure=args.allow_insecure,
+        )
+        print(f"UIDVALIDITY: {info['uidvalidity']}")
+        print(f"Folders ({len(info['folders'])}):")
+        for f in info["folders"]:
+            print(f"  {f}")
+        print(f"Total messages: {info['total_messages']} | would_sync: {info['would_sync']} | header_ok: {info['sample_header_ok']}")
         return 0
 
     if args.command == "job":
