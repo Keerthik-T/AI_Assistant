@@ -39,6 +39,88 @@ def execute_job(store: JobStore, job_id: str) -> int:
             store.update_state(job_id, "succeeded", append_log="Noop job completed.", pid=0)
             return 0
 
+        if kind == "research":
+            from config_loader import load_config
+            from core.egress import EgressGate
+            from core.research import ResearchStore
+            from core.user_context import UserContext
+
+            user_id = str(job.get("user_id") or "default")
+            ctx = UserContext(user_id, base_dir=store.db_path.parent)
+            cfg = load_config()
+            gate = EgressGate.from_config(cfg)
+            r_store = ResearchStore(ctx.root)
+            try:
+                topic = str(params.get("topic") or params.get("topics") or "general").strip()
+                sources = list(params.get("sources") or [])
+                budgets = dict(params.get("budgets") or {})
+                meta = r_store.run_research(topic, sources, budgets=budgets, egress=gate)
+            finally:
+                r_store.close()
+            store.update_state(
+                job_id,
+                "succeeded",
+                append_log=f"Research digest '{meta['topic']}' updated ({meta['items']} items).",
+                pid=0,
+            )
+            return 0
+
+        if kind == "mail_sync":
+            from config_loader import load_config
+            from core.egress import EgressGate
+            from core.mail_calendar import MailCalendarStore
+            from core.unified_index import UnifiedIndex
+            from core.user_context import UserContext
+
+            user_id = str(job.get("user_id") or "default")
+            ctx = UserContext(user_id, base_dir=store.db_path.parent)
+            cfg = load_config()
+            gate = EgressGate.from_config(cfg)
+            mc_store = MailCalendarStore(ctx.root, user_id=user_id)
+            idx = UnifiedIndex(ctx.root)
+            try:
+                mail_count = 0
+                cal_count = 0
+                host = str(params.get("host", "")).strip()
+                username = str(params.get("username", "")).strip()
+                if host and username:
+                    mail_count = mc_store.sync_imap(
+                        host=host,
+                        port=int(params.get("port", 993)),
+                        username=username,
+                        use_ssl=bool(params.get("use_ssl", True)),
+                        folder=str(params.get("folder", "INBOX")),
+                        egress=gate,
+                        unified_index=idx,
+                    )
+                ics_url = str(params.get("ics_url", "")).strip()
+                if ics_url:
+                    cal_count = mc_store.sync_ics(ics_url, egress=gate)
+            finally:
+                mc_store.close()
+                idx.close()
+            store.update_state(
+                job_id,
+                "succeeded",
+                append_log=f"Synced {mail_count} emails and {cal_count} calendar events.",
+                pid=0,
+            )
+            return 0
+
+        if kind == "index_sync":
+            from core.unified_index import UnifiedIndex
+            from core.user_context import UserContext
+
+            user_id = str(job.get("user_id") or "default")
+            ctx = UserContext(user_id, base_dir=store.db_path.parent)
+            idx = UnifiedIndex(ctx.root)
+            try:
+                counts = idx.sync_all(paths=params.get("paths") or [])
+            finally:
+                idx.close()
+            store.update_state(job_id, "succeeded", append_log=f"Unified index synced: {counts}", pid=0)
+            return 0
+
         if kind == "index_project":
             from core.projects import CodeIndexer, ProjectRegistry
 

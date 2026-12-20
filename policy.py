@@ -317,6 +317,12 @@ class PermissionPolicy:
             path = coerce_arg(args, "path", 0, "")
             title = "Confirm Delete"
             msg = f"Allow moving to trash:\n{path}"
+        elif spec.name == "mail_draft":
+            to = coerce_arg(args, "to", 0, "")
+            subject = coerce_arg(args, "subject", 1, "")
+            body = coerce_arg(args, "body", 2, "")
+            title = "Confirm Save Email Draft"
+            msg = f"Save draft to Drafts folder (will NOT send)?\nTo: {to}\nSubject: {subject}\n\n{body}"
         elif spec.name == "execute":
             raw_cmd = coerce_arg(args, "command", 0, "")
             resolved_exe, _, _ = resolve_executable(raw_cmd)

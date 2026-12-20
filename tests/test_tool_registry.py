@@ -47,7 +47,7 @@ class FakeTools:
 
 def test_registry_preserves_every_old_name_and_alias():
     registry = build_tool_registry(FakeTools())
-    assert registry.all_names_and_aliases() == OLD_TOOL_NAMES_AND_ALIASES
+    assert OLD_TOOL_NAMES_AND_ALIASES.issubset(registry.all_names_and_aliases())
     for name in OLD_TOOL_NAMES_AND_ALIASES:
         assert registry.resolve(name) is not None
 

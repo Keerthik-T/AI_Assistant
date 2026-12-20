@@ -13,7 +13,11 @@ Status legend: `implemented` | `partially implemented` | `planned`
 | `execute` path & exec policy rework (WP7, R2-3, R3-5) | implemented | `PermissionPolicy` + daemon + CLI | Exact full-argv `exec:` grant; shells/inline-code flags `DENY`ed on `job` & tainted turns; `exec.unsafe:` required for non-allowlisted `python -m` modules; `POST /jobs` & `furinaos job add` warn on arbitrary-code grants; `from_model=True` requires `ASK` |
 | Audit log & pre-mutation undo (R2-7, R3-4) | implemented | `ToolRegistry.dispatch` + CLI | Centralized at `ToolRegistry.dispatch` (`mutates_files`), SHA-256 hash chain (`prev_hash`, `record_hash`), `AuditLogger.verify()`, `furinaos audit verify`, pre-mutation snapshots in `<user_root>/undo/<id>`, `furinaos undo <id>` |
 | End-to-end taint regression guard (WP8) | implemented | Real `CoreRuntime.run_turn` | `tests/test_wp8_regression_guard.py` verifies `open_url`, `remember`, and `execute` are blocked after injected tool output |
-| Stage 5: MCP client, read-only email sync, research digests | planned | — | Not started; ready after Round 3 CI passes |
+| Stage 5A: MCP client | skipped | — | Skipped per user request |
+| Stage 5B: Web reader (`fetch_page`) | implemented | Real daemon + local HTTP + offline cache | `core/web_reader.py`: `fetch_page` via `EgressGate`, 512 KB cap, content-type check, readability extraction, per-user `web_cache.db` for offline reads, `reads_external=True` tainting |
+| Stage 5C: Unified local index (`search_everything`) | implemented | Real daemon + `index_sync` job + FTS5 | `core/unified_index.py`: per-user SQLite FTS5 across `notes`, `files`, `mail`, `projects`, `web_cache` with `source`, `uri`, `fetched_at`, `trust` and secret denylist |
+| Stage 5D: Email & calendar, read-only | implemented | Real daemon + IMAP/ICS stubs + socket spy | `core/mail_calendar.py`: `mail_sync` job, OS keyring credentials (`FURINAOS_KEYRING_FILE` for test isolation), HTML sanitization, attachment metadata only, `local_only` data class, Drafts-only with full-text confirm, hostile-email taint + offline tests |
+| Stage 5E: Research agent (`research`, `research_digest`, `store_note`) | implemented | Real daemon + RSS stub + offline digest | `core/research.py`: `research` job with budgets + `EgressGate`, `research_digest` offline reader with age, `store_note` |
 | Stage 6–8: Model router, voice v2, vision, computer use | planned | — | Not started |
 
 ## Test Counts & Known Gaps
@@ -28,3 +32,4 @@ Status legend: `implemented` | `partially implemented` | `planned`
   - `sandbox.backend: podman` is implemented but untested in CI.
   - On Windows without Linux-container `docker` or `podman` (`sandbox.backend: native`), OS-level filesystem and network confinement (`net_enforced`, `fs_confined`) are `False`; `sandbox.mode: strict` intentionally refuses unsandboxed runs.
   - `orchestrator.py` remains as a deprecated compatibility shim delegating to `CoreRuntime` for legacy callers.
+  - **Migration note (R3-5)**: Existing background jobs with `exec:python -m <module>` grants outside `{pytest, unittest, mypy, ruff, black, flake8}` are now denied unless updated to `exec.unsafe:python -m <module>`.

@@ -224,6 +224,7 @@ class CoreRuntime:
                 memory_manager=memory,
                 reminder_manager=reminders,
                 cfg=self.cfg,
+                user_root=ctx.root,
             )
             audit_logger = AuditLogger(ctx.root)
             undo_store = UndoStore(ctx.root)

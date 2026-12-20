@@ -56,15 +56,174 @@ class AgentTools:
         reminder_manager=None,
         cfg=None,
         egress_gate=None,
+        user_root=None,
     ):
         # We lazily import guardrails to avoid circular imports if needed
         self.guardrails = None
         self.confirm_callback = confirm_callback
         self.memory_manager = memory_manager
         self.reminder_manager = reminder_manager
+        self.user_root = user_root
+        self._web_cache = None
         from core.egress import EgressGate
 
         self.egress_gate = egress_gate or EgressGate.from_config(cfg)
+
+    def _get_web_cache(self):
+        if self._web_cache is None and self.user_root is not None:
+            from core.web_reader import WebPageCache
+
+            self._web_cache = WebPageCache(self.user_root)
+        return self._web_cache
+
+    def fetch_page(self, url: str) -> str:
+        """Fetch a web page through the egress gate with readability extraction and offline cache."""
+        from core.web_reader import fetch_page as _fetch_page
+
+        return _fetch_page(url, egress=self.egress_gate, cache=self._get_web_cache())
+
+    def search_everything(self, query: str, source: str = "", limit: int = 8) -> str:
+        """Search the per-user unified local index (notes, files, mail, projects, cached web pages)."""
+        if self.user_root is None:
+            return "Error: unified index requires a user_root."
+        from core.unified_index import UnifiedIndex
+
+        idx = UnifiedIndex(self.user_root)
+        try:
+            hits = idx.search(query, source=(source or None), limit=int(limit or 8))
+        finally:
+            idx.close()
+        if not hits:
+            return f"No matches found in unified index for '{query}'."
+        lines = []
+        for i, h in enumerate(hits, 1):
+            lines.append(
+                f"[{i}] source={h['source']} trust={h['trust']} uri={h['uri']}\n"
+                f"    title={h['title']}\n"
+                f"    snippet={h['snippet']}"
+            )
+        return "\n".join(lines)
+
+    def _get_mail_store(self):
+        if self.user_root is None:
+            return None
+        from core.mail_calendar import MailCalendarStore
+
+        uid = self.user_root.name if self.user_root.parent.name == "users" else "default"
+        return MailCalendarStore(self.user_root, user_id=uid)
+
+    def mail_search(self, query: str, unread_only: bool = False) -> str:
+        store = self._get_mail_store()
+        if store is None:
+            return "Error: mail store requires a user_root."
+        try:
+            rows = store.search_mail(query, unread_only=bool(unread_only), limit=10)
+        finally:
+            store.close()
+        if not rows:
+            return f"No emails matched '{query}'."
+        return "\n\n".join(
+            f"[{r['message_id']}] From: {r['sender']} | Subject: {r['subject']} | data_class={r['data_class']}\n{r['body_text'][:400]}"
+            for r in rows
+        )
+
+    def mail_read(self, message_id: str) -> str:
+        store = self._get_mail_store()
+        if store is None:
+            return "Error: mail store requires a user_root."
+        try:
+            r = store.read_mail(message_id)
+        finally:
+            store.close()
+        if r is None:
+            return f"Message '{message_id}' not found."
+        return (
+            f"Message-ID: {r['message_id']}\nThread-ID: {r['thread_id']}\n"
+            f"From: {r['sender']}\nTo: {r['recipient']}\nSubject: {r['subject']}\n"
+            f"Attachments: {r['attachments_json']}\n\n{r['body_text']}"
+        )
+
+    def mail_thread(self, thread_id: str) -> str:
+        store = self._get_mail_store()
+        if store is None:
+            return "Error: mail store requires a user_root."
+        try:
+            rows = store.read_thread(thread_id)
+        finally:
+            store.close()
+        if not rows:
+            return f"Thread '{thread_id}' not found."
+        return "\n---\n".join(f"From: {r['sender']} | Subject: {r['subject']}\n{r['body_text']}" for r in rows)
+
+    def mail_summarize_inbox(self, days: int = 7, unread_only: bool = True) -> str:
+        store = self._get_mail_store()
+        if store is None:
+            return "Error: mail store requires a user_root."
+        try:
+            rows = store.summarize_inbox(days=int(days or 7), unread_only=bool(unread_only))
+        finally:
+            store.close()
+        if not rows:
+            return "No matching emails in local inbox."
+        return "\n".join(
+            f"- [{r['message_id']}] From {r['sender']}: {r['subject']} ({r['body_text'][:120].strip()})"
+            for r in rows
+        )
+
+    def mail_draft(self, to: str, subject: str, body: str) -> str:
+        store = self._get_mail_store()
+        if store is None:
+            return "Error: mail store requires a user_root."
+        try:
+            did = store.save_draft(to, subject, body)
+        finally:
+            store.close()
+        return f"Saved draft {did} to Drafts folder (not sent)."
+
+    def calendar_upcoming(self, days: int = 7) -> str:
+        store = self._get_mail_store()
+        if store is None:
+            return "Error: calendar store requires a user_root."
+        try:
+            events = store.upcoming_events(days=int(days or 7))
+        finally:
+            store.close()
+        if not events:
+            return f"No upcoming events in the next {days} days."
+        return "\n".join(
+            f"- {ev['summary']} @ {ev['location'] or 'TBD'} (uid={ev['uid']})"
+            for ev in events
+        )
+
+    def contacts_lookup(self, query: str) -> str:
+        store = self._get_mail_store()
+        if store is None:
+            return "Error: contacts store requires a user_root."
+        try:
+            rows = store.lookup_contacts(query)
+        finally:
+            store.close()
+        if not rows:
+            return f"No contacts found matching '{query}'."
+        return "\n".join(f"- {r['name']} <{r['email']}>" for r in rows)
+
+    def research_digest(self, topic: str = "") -> str:
+        if self.user_root is None:
+            return "Error: research store requires a user_root."
+        from core.research import ResearchStore
+
+        store = ResearchStore(self.user_root)
+        try:
+            return store.get_digest(topic=topic)
+        finally:
+            store.close()
+
+    def store_note(self, title: str, content: str) -> str:
+        if self.user_root is None:
+            return "Error: notes store requires a user_root."
+        from core.research import save_note
+
+        return save_note(self.user_root, title=title, content=content)
 
     def set_confirm_callback(self, callback):
         self.confirm_callback = callback
@@ -549,6 +708,209 @@ def build_tool_registry(
             non_user_allowed=True,
             handler=lambda args: ("web_search", tools.web_search(coerce_arg(args, "query"))),
             prompt_hint='{"query": "..."}',
+        ),
+        ToolSpec(
+            name="fetch_page",
+            description="Fetch and extract readable text from a web page URL (cached for offline reading).",
+            params_schema={
+                "type": "object",
+                "properties": {"url": {"type": "string", "description": "HTTP/HTTPS URL to fetch"}},
+                "required": ["url"],
+            },
+            risk="SAFE",
+            reads_external=True,
+            egress="network",
+            non_user_allowed=False,
+            handler=lambda args: ("fetch_page", tools.fetch_page(coerce_arg(args, "url"))),
+            prompt_hint='{"url": "https://..."}',
+        ),
+        ToolSpec(
+            name="search_everything",
+            description="Search the unified local index across notes, files, mail, projects, and cached web pages.",
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Search query"},
+                    "source": {"type": "string", "description": "Optional source filter"},
+                },
+                "required": ["query"],
+            },
+            risk="SAFE",
+            reads_external=True,
+            egress="none",
+            non_user_allowed=False,
+            handler=lambda args: (
+                "search_everything",
+                tools.search_everything(
+                    coerce_arg(args, "query", 0),
+                    coerce_arg(args, "source", 1, ""),
+                ),
+            ),
+            prompt_hint='{"query": "..."}',
+        ),
+        ToolSpec(
+            name="mail_search",
+            description="Search locally synced emails (read-only).",
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Search query"},
+                    "unread_only": {"type": "boolean", "description": "Only unread"},
+                },
+                "required": ["query"],
+            },
+            risk="SAFE",
+            reads_external=True,
+            egress="none",
+            handler=lambda args: (
+                "mail_search",
+                tools.mail_search(
+                    coerce_arg(args, "query", 0),
+                    bool(args.get("unread_only", False)) if isinstance(args, dict) else False,
+                ),
+            ),
+            prompt_hint='{"query": "..."}',
+        ),
+        ToolSpec(
+            name="mail_read",
+            description="Read a single locally synced email by message_id.",
+            params_schema={
+                "type": "object",
+                "properties": {"message_id": {"type": "string", "description": "Email Message-ID"}},
+                "required": ["message_id"],
+            },
+            risk="SAFE",
+            reads_external=True,
+            egress="none",
+            handler=lambda args: ("mail_read", tools.mail_read(coerce_arg(args, "message_id", 0))),
+            prompt_hint='{"message_id": "<...>"}',
+        ),
+        ToolSpec(
+            name="mail_thread",
+            description="Read all locally synced emails in a thread.",
+            params_schema={
+                "type": "object",
+                "properties": {"thread_id": {"type": "string", "description": "Thread ID"}},
+                "required": ["thread_id"],
+            },
+            risk="SAFE",
+            reads_external=True,
+            egress="none",
+            handler=lambda args: ("mail_thread", tools.mail_thread(coerce_arg(args, "thread_id", 0))),
+            prompt_hint='{"thread_id": "<...>"}',
+        ),
+        ToolSpec(
+            name="mail_summarize_inbox",
+            description="List recent/unread locally synced emails for summarization (works offline).",
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer", "description": "Lookback days"},
+                    "unread_only": {"type": "boolean", "description": "Only unread"},
+                },
+                "required": [],
+            },
+            risk="SAFE",
+            reads_external=True,
+            egress="none",
+            handler=lambda args: (
+                "mail_summarize_inbox",
+                tools.mail_summarize_inbox(
+                    int(args.get("days", 7)) if isinstance(args, dict) else 7,
+                    bool(args.get("unread_only", True)) if isinstance(args, dict) else True,
+                ),
+            ),
+            prompt_hint='{"days": 7, "unread_only": true}',
+        ),
+        ToolSpec(
+            name="mail_draft",
+            description="Save an email draft to the local Drafts folder (requires confirmation; never sends).",
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string", "description": "Recipient"},
+                    "subject": {"type": "string", "description": "Subject"},
+                    "body": {"type": "string", "description": "Draft body"},
+                },
+                "required": ["to", "subject", "body"],
+            },
+            risk="WRITE",
+            requires_confirm=True,
+            egress="none",
+            handler=lambda args: (
+                "mail_draft",
+                tools.mail_draft(
+                    coerce_arg(args, "to", 0),
+                    coerce_arg(args, "subject", 1),
+                    coerce_arg(args, "body", 2),
+                ),
+            ),
+            prompt_hint='{"to": "...", "subject": "...", "body": "..."}',
+        ),
+        ToolSpec(
+            name="calendar_upcoming",
+            description="List upcoming calendar events from the local calendar store.",
+            params_schema={
+                "type": "object",
+                "properties": {"days": {"type": "integer", "description": "Days ahead"}},
+                "required": [],
+            },
+            risk="SAFE",
+            reads_external=True,
+            egress="none",
+            handler=lambda args: (
+                "calendar_upcoming",
+                tools.calendar_upcoming(int(args.get("days", 7)) if isinstance(args, dict) else 7),
+            ),
+            prompt_hint='{"days": 7}',
+        ),
+        ToolSpec(
+            name="contacts_lookup",
+            description="Look up contacts from synced mail and calendar.",
+            params_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "Name or email"}},
+                "required": ["query"],
+            },
+            risk="SAFE",
+            egress="none",
+            handler=lambda args: ("contacts_lookup", tools.contacts_lookup(coerce_arg(args, "query", 0))),
+            prompt_hint='{"query": "..."}',
+        ),
+        ToolSpec(
+            name="research_digest",
+            description="Read stored offline research digests and their age.",
+            params_schema={
+                "type": "object",
+                "properties": {"topic": {"type": "string", "description": "Optional topic filter"}},
+                "required": [],
+            },
+            risk="SAFE",
+            reads_external=True,
+            egress="none",
+            handler=lambda args: ("research_digest", tools.research_digest(coerce_arg(args, "topic", 0, ""))),
+            prompt_hint='{"topic": "..."}',
+        ),
+        ToolSpec(
+            name="store_note",
+            description="Save a markdown note to the local notes store.",
+            params_schema={
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Note title"},
+                    "content": {"type": "string", "description": "Note markdown content"},
+                },
+                "required": ["title", "content"],
+            },
+            risk="WRITE",
+            requires_confirm=True,
+            tainted_deny=False,
+            egress="none",
+            handler=lambda args: (
+                "store_note",
+                tools.store_note(coerce_arg(args, "title", 0), coerce_arg(args, "content", 1)),
+            ),
+            prompt_hint='{"title": "...", "content": "..."}',
         ),
         ToolSpec(
             name="get_system_metrics",

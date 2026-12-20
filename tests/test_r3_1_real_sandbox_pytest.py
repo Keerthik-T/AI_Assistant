@@ -122,3 +122,26 @@ def test_r3_1_docker_backend_runs_real_pytest(tmp_path):
     assert res["net_enforced"] is True
     assert res["fs_confined"] is True
     assert res["returncode"] == 0, f"stderr={res['stderr']}"
+
+
+def test_r3_5_tree_kill_timeout_under_sandbox(tmp_path):
+    """Verify timeout tree-kill terminates process + children (including bwrap --unshare-pid on Linux)."""
+    repo = tmp_path / "tree_repo"
+    repo.mkdir(parents=True, exist_ok=True)
+    code = (
+        "import subprocess, sys, time; "
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        "time.sleep(30)"
+    )
+    use_strict = sys.platform.startswith("linux") and bool(shutil.which("bwrap"))
+    mode = "strict" if use_strict else "off"
+    res = run_sandboxed(
+        [sys.executable, "-c", code],
+        cwd=repo,
+        timeout=0.5,
+        net="none",
+        mode=mode,
+        backend="native",
+    )
+    assert res["timed_out"] is True
+    assert res["returncode"] == -1
